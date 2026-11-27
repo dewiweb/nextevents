@@ -4,14 +4,15 @@
   du jour appartient à une série (ex. Les grands témoins). Transposition
   sombre du modèle com : fond assorti à la diapo du jour, QR marine sur
   cartouche blanc (lisible par les téléphones), sigle en filigrane.
-  Rempli par nextevents/today.py via string.Template — variables :
-    $font_regular/$font_medium  fontes Oldschool Grotesk (base64 woff2)
-    $bg                         fond (même réglage que la diapo du jour)
-    $sentence                   phrase d'appel (série + Mag)
-    $qr_data                    QR code en data URI (modules marine)
-    $arrow_data                 flèche manuscrite en data URI (extraite du
+  Rempli par nextevents/today.py via string.Template — variables
+  ($$ pour le littéral, sinon elles sont remplacées ici aussi) :
+    $$font_regular/$$font_medium  fontes Oldschool Grotesk (base64 woff2)
+    $$bg                        fond (même réglage que la diapo du jour)
+    $$sentence                  phrase d'appel (série + Mag)
+    $$qr_data                   QR code en data URI (modules marine)
+    $$arrow_data                flèche manuscrite en data URI (extraite du
                                 modèle com, recolorée)
-    $logo_mark                  logo Champs Libres (SVG, currentColor)
+    $$logo_mark                 logo Champs Libres (SVG, currentColor)
 -->
 <html lang="fr"><head><meta charset="utf-8">
 <style>
@@ -46,7 +47,7 @@ $theme_css
   <div class="watermark watermark--tr">$logo_mark</div>
   <div class="watermark watermark--bl">$logo_mark</div>
   <div class="row">
-    <div class="qr-text">$sentence</div>
+    <div class="qr-text" data-ed>$sentence</div>
     <img class="arrow" src="$arrow_data" alt="">
     <div class="qrbox"><img src="$qr_data" alt="QR code"></div>
   </div>

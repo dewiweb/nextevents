@@ -2,16 +2,17 @@
 <!--
   Layout d'une diapo nextevents (1920×1080, ratio 16:9) reprenant la
   charte des cards « événement » de leschampslibres.fr.
-  Rempli par nextevents/slide.py via string.Template — variables :
-    $font_regular/$font_medium  fontes Oldschool Grotesk (base64 woff2)
-    $bg / $dark                 fond de card + variante foncée (pastel site)
-    $ink                        couleur d'encre (#141414)
-    $media                      bloc visuel : <img> ou placeholder SVG
-    $tag                        pastille catégorie (Rencontre/Concert/…)
-    $h1_size                    taille du titre selon sa longueur
-    $title / $desc              titre / description (échappés HTML)
-    $specs_cls / $specs_html    liste des specs (date, durée, lieu, tarif)
-    $logo_mark                  logo Champs Libres (SVG inline)
+  Rempli par nextevents/slide.py via string.Template — variables
+  ($$ pour le littéral, sinon elles sont remplacées ici aussi) :
+    $$font_regular/$$font_medium  fontes Oldschool Grotesk (base64 woff2)
+    $$bg / $$dark               fond de card + variante foncée (pastel site)
+    $$ink                       couleur d'encre (#141414)
+    $$media                     bloc visuel : <img> ou placeholder SVG
+    $$tag                       pastille catégorie (Rencontre/Concert/…)
+    $$h1_size                   taille du titre selon sa longueur
+    $$title / $$desc            titre / description (échappés HTML)
+    $$specs_cls / $$specs_html  liste des specs (date, durée, lieu, tarif)
+    $$logo_mark                 logo Champs Libres (SVG inline)
   Le rendu s'ouvre dans un navigateur : tout est embarqué (fontes,
   images en data URI) — fichier autonome, validable par la com.
 -->

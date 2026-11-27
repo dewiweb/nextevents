@@ -310,21 +310,14 @@
           QR série</button>
       </div>
       <div id="t_fmt" style="display:none">
-        <select id="t_block" title="Style de bloc">
-          <option value="">Style…</option>
-          <option value="p">Texte</option>
-          <option value="h1">Titre 1</option>
-          <option value="h2">Titre 2</option>
-          <option value="h3">Titre 3</option>
-          <option value="h4">Titre 4</option>
-        </select>
-        <button data-size="down" title="Réduire le texte">A−</button>
-        <button data-size="up" title="Agrandir le texte">A+</button>
+        <button data-size="down" title="Réduire la zone sous le curseur">
+          A−</button>
+        <button data-size="up" title="Agrandir la zone sous le curseur">
+          A+</button>
         <span class="sep"></span>
         <button data-cmd="bold" title="Gras"><b>G</b></button>
         <button data-cmd="italic" title="Italique"><i>I</i></button>
         <button data-cmd="underline" title="Souligné"><u>S</u></button>
-        <button data-cmd="strikeThrough" title="Barré"><s>B</s></button>
         <span class="sep"></span>
         <button data-cmd="undo" title="Annuler">↶</button>
         <button data-cmd="redo" title="Rétablir">↷</button>
@@ -341,6 +334,13 @@
           style="background:#bf4c3c"></button>
         <button class="sw" data-color="#8f8c8a" title="Gris"
           style="background:#8f8c8a"></button>
+        <span class="sep"></span>
+        <select id="t_zoom" title="Zoom de l'aperçu">
+          <option value="fit">Ajuster</option>
+          <option value="0.6">60 %</option>
+          <option value="0.8">80 %</option>
+          <option value="1">100 %</option>
+        </select>
       </div>
       <p class="empty" id="t_empty">Choisir un événement (ou saisir un
       titre) puis « Générer et envoyer » — l'aperçu éditable de la

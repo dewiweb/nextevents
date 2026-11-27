@@ -719,20 +719,56 @@ let previewDirty = false, srcDirty = false;
 // vient d'être générée depuis ces mêmes champs (lastGenStem) suit
 // encore le formulaire
 let editingFile = null, lastGenStem = null;
+// zones éditables : data-ed marque les textes retouchables dans les
+// templates (titre, sous-titre, noms/qualités, pied de page, phrase
+// QR). Le sélecteur de repli couvre les diapos générées avant le
+// marquage — mêmes zones, sans l'attribut
+const _ED_SEL = '[data-ed]';
+const _ED_SEL_LEGACY = 'h1,.subtitle,.speaker .name,.speaker .qual,' +
+  '.mod-line,.note-line,.access-line,.qr-text';
+function _dirtyEdit(){
+  previewDirty = true;
+  document.getElementById('t_gen').textContent =
+    'aperçu : retouches en cours — « Enregistrer les retouches » ' +
+    'pour publier';
+}
 function armPreviewEdit(){
   const d = t_frame().contentDocument;
-  if (d && d.body){
-    // sans styleWithCSS, Chromium produit <font>/<b> présentationnels
-    // au lieu de styles inline — HTML sauvegardé sale
-    try { d.execCommand('styleWithCSS', false, true); } catch(e){}
-    d.body.contentEditable = 'true';
-    d.body.addEventListener('input', () => {
-      previewDirty = true;
-      document.getElementById('t_gen').textContent =
-        'aperçu : retouches en cours — « Enregistrer les retouches » ' +
-        'pour publier';
-    });
+  if (!d || !d.body) return;
+  // sans styleWithCSS, Chromium produit <font>/<b> présentationnels
+  // au lieu de styles inline — HTML sauvegardé sale
+  try { d.execCommand('styleWithCSS', false, true); } catch(e){}
+  // édition bornée aux zones de texte : pastille, filigranes, filets,
+  // images QR/logos restent intouchables — un Ctrl+A/Suppr ne peut
+  // pas vider la diapo ni casser la charpente du layout
+  if (!d.getElementById('edui')){
+    const st = d.createElement('style');
+    st.id = 'edui';
+    st.textContent =
+      '[data-ed],[data-edl]{caret-color:#e3c2b7;outline-offset:3px;' +
+      'border-radius:4px}' +
+      '[data-ed]:hover,[data-edl]:hover{' +
+      'outline:1.5px dashed rgba(227,194,183,.55)}' +
+      '[data-ed]:focus,[data-edl]:focus{' +
+      'outline:1.5px solid rgba(227,194,183,.95)}';
+    d.head.appendChild(st);
   }
+  const zones = d.querySelectorAll(_ED_SEL);
+  (zones.length ? zones : d.querySelectorAll(_ED_SEL_LEGACY))
+    .forEach(z => {
+      if (!z.hasAttribute('data-ed')) z.setAttribute('data-edl', '');
+      z.contentEditable = 'true';
+      // collage/dépot : texte brut uniquement — sinon un copié
+      // Word/web injecte fontes, couleurs, liens et images distantes
+      // dans la diapo
+      z.addEventListener('paste', e => {
+        e.preventDefault();
+        const t = e.clipboardData && e.clipboardData.getData('text/plain');
+        if (t) try { d.execCommand('insertText', false, t); } catch(e){}
+      });
+      z.addEventListener('drop', e => e.preventDefault());
+    });
+  d.body.addEventListener('input', _dirtyEdit);
 }
 let _prevTimer = null;
 function liveTodayPreview(){
@@ -810,6 +846,13 @@ document.getElementById('t_series_sel')
     liveTodayPreview();
   });
 async function genToday(){
+  // régénérer recrée une diapo propre depuis les champs : des
+  // retouches en cours (aperçu ou source) seraient perdues
+  if ((previewDirty || srcDirty) &&
+      !await askConfirm('Des retouches ne sont pas enregistrées — ' +
+                        'régénérer depuis les champs les abandonne. ' +
+                        'Continuer ?'))
+    return;
   const btn = document.getElementById('t_genbtn');
   const el = document.getElementById('t_gen');
   btn.disabled = true;
@@ -847,34 +890,26 @@ function t_frame(){ return document.getElementById('t_frame'); }
 function fmt(cmd, val){
   const w = t_frame().contentWindow;
   w.focus();
-  previewDirty = true;
+  // pas de previewDirty ici : l'événement input le pose si la commande
+  // a réellement modifié le document — un clic sans sélection ne doit
+  // pas salir la diapo
   w.document.execCommand(cmd, false, val || null);
-  document.getElementById('t_gen').textContent =
-    'aperçu : retouches en cours — « Enregistrer les retouches » ' +
-    'pour publier';
 }
-// taille relative : ±15 % de la taille calculée au point de sélection,
-// appliquée via un <span style="font-size"> qui enveloppe la sélection
+// taille relative : ±10 % sur la zone éditable sous le curseur (le
+// « texte » que voit l'utilisateur), pas un span autour de la
+// sélection — évite les spans imbriqués et les structures découpées
 function fontSizeStep(dir){
-  const w = t_frame().contentWindow, d = w.document;
+  const w = t_frame().contentWindow;
   const sel = w.getSelection();
-  if (!sel || !sel.rangeCount || sel.isCollapsed) return;
-  previewDirty = true;
-  const range = sel.getRangeAt(0);
-  const node = range.startContainer.nodeType === 3
-    ? range.startContainer.parentElement : range.startContainer;
-  const cur = parseFloat(w.getComputedStyle(node).fontSize) || 32;
-  const span = d.createElement('span');
-  span.style.fontSize =
-    Math.max(8, Math.round(cur * (dir > 0 ? 1.15 : 0.87))) + 'px';
-  try { range.surroundContents(span); }
-  catch(e){
-    span.appendChild(range.extractContents());
-    range.insertNode(span);
-  }
-  sel.removeAllRanges();
-  const r = d.createRange(); r.selectNodeContents(span);
-  sel.addRange(r);
+  const node = sel && sel.anchorNode;
+  const el = node &&
+    (node.nodeType === 3 ? node.parentElement : node);
+  const z = el && el.closest('[data-ed],[data-edl]');
+  if (!z) return;
+  const cur = parseFloat(w.getComputedStyle(z).fontSize) || 32;
+  z.style.fontSize =
+    Math.max(8, Math.round(cur * (dir > 0 ? 1.1 : 0.9))) + 'px';
+  _dirtyEdit();
 }
 document.querySelectorAll('#t_fmt button').forEach(b => {
   b.addEventListener('mousedown', e => e.preventDefault());
@@ -884,10 +919,6 @@ document.querySelectorAll('#t_fmt button').forEach(b => {
       fontSizeStep(b.dataset.size === 'up' ? 1 : -1);
     else if (b.dataset.color) fmt('foreColor', b.dataset.color);
   });
-});
-document.getElementById('t_block').addEventListener('change', e => {
-  if (e.target.value) fmt('formatBlock', e.target.value);
-  e.target.value = '';
 });
 function showTodayTools(on){
   ['t_savebtn','t_srcbtn','t_full','t_fmt','t_hint','t_delbtn']
@@ -1026,13 +1057,32 @@ async function delTodayStem(stem){
   _tgalSig = ''; refreshTodayGallery();
 }
 // l'aperçu remplit la colonne : la diapo fait 1920×1080 fixe, on adapte
-// l'échelle à la largeur dispo (le conteneur garde le ratio 16/9)
+// l'échelle à la largeur dispo (le conteneur garde le ratio 16/9) —
+// le zoom « Ajuster » alterne avec des échelles fixes qui rendent
+// l'aperçu scrollable pour éditer à taille lisible
 function fitTodayPreview(){
   const p = document.getElementById('t_prev');
   if (!p || p.style.display === 'none' || !p.clientWidth) return;
-  t_frame().style.transform = 'scale(' + (p.clientWidth / 1920) + ')';
+  const z = (document.getElementById('t_zoom') || {}).value || 'fit';
+  const s = z === 'fit' ? p.clientWidth / 1920 : +z;
+  t_frame().style.transform = 'scale(' + s + ')';
+  // hors ajustement : la diapo dépasse — le conteneur devient scrollable
+  const fit = z === 'fit';
+  p.style.aspectRatio = fit ? '16/9' : '';
+  p.style.overflow = fit ? 'hidden' : 'auto';
+  p.style.height = fit ? '' : '420px';
 }
+document.getElementById('t_zoom')
+  .addEventListener('change', fitTodayPreview);
 window.addEventListener('resize', fitTodayPreview);
+// quitter la page avec des retouches non enregistrées : le navigateur
+// demande confirmation plutôt que de les perdre silencieusement
+window.addEventListener('beforeunload', e => {
+  if (previewDirty || srcDirty){
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 function loadTodayPreview(){
   const f = t_frame();
   previewDirty = false;
@@ -1050,6 +1100,27 @@ function loadTodayPreview(){
       syncHl();
     }
   }).catch(() => {});
+}
+// sérialise l'aperçu pour l'écriture disque : clone du document —
+// les artefacts d'édition (contenteditable, style des contours
+// injecté dans <head>) ne partent pas vers les partages
+function serializePreview(){
+  const d = t_frame().contentDocument;
+  if (!d || !d.documentElement) return null;
+  const c = d.documentElement.cloneNode(true);
+  const ui = c.querySelector('#edui');
+  if (ui) ui.remove();
+  c.querySelectorAll('[contenteditable],[data-edl]')
+    .forEach(z => {
+      z.removeAttribute('contenteditable');
+      // zone marquée à la volée (diapo d'avant data-ed) : le marquage
+      // devient définitif dans le fichier sauvegardé
+      if (z.hasAttribute('data-edl')){
+        z.setAttribute('data-ed', '');
+        z.removeAttribute('data-edl');
+      }
+    });
+  return '<!DOCTYPE html>\n' + c.outerHTML;
 }
 // ——— éditeur source embarqué : textarea transparent sur <pre> coloré ———
 function hlHtml(src){
@@ -1096,14 +1167,11 @@ async function toggleTodaySrc(){
     todaySrcMode ? 'Aperçu éditable' : 'Source HTML';
   if (todaySrcMode){
     // snapshot de l'aperçu courant → la source reflète les retouches
-    const d = t_frame().contentDocument;
-    if (d && d.documentElement){
-      d.body && d.body.removeAttribute('contenteditable');
-      document.getElementById('t_html').value =
-        '<!DOCTYPE html>\n' + d.documentElement.outerHTML;
-      // l'aperçu redevient éditable à la sortie du mode source
-      d.body && (d.body.contentEditable = 'true');
-    }
+    const h = serializePreview();
+    if (h) document.getElementById('t_html').value = h;
+    // les retouches vivent désormais dans le textarea — plus
+    // « d'aperçu modifié » distinct à protéger
+    previewDirty = false;
     srcDirty = false;
     syncHl();
   } else if (srcDirty){
@@ -1122,18 +1190,17 @@ async function saveTodayHtml(){
   if (todaySrcMode){
     h = document.getElementById('t_html').value;
   } else {
-    const d = t_frame().contentDocument;
-    if (!d || !d.documentElement ||
-        (!editingFile && !t_frame().srcdoc)){
+    if (!editingFile && !t_frame().srcdoc){
       el.textContent = 'aperçu vide — génère d\'abord la diapo';
       btn.disabled = false;
       return;
     }
-    d.body && d.body.removeAttribute('contenteditable');
-    h = '<!DOCTYPE html>\n' + d.documentElement.outerHTML;
-    // sérialiser sans contenteditable ne doit pas désactiver
-    // l'édition dans l'aperçu affiché
-    d.body && (d.body.contentEditable = 'true');
+    h = serializePreview();
+    if (h === null){
+      el.textContent = 'aperçu vide — génère d\'abord la diapo';
+      btn.disabled = false;
+      return;
+    }
   }
   let f = todayFile;
   if (!editingFile){

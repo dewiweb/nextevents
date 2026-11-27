@@ -268,8 +268,14 @@ def render_all(slides, size=DEFAULT_SIZE):
         )
         for hp, pp in slides:
             try:
-                page.goto(Path(hp).resolve().as_uri())
-                page.wait_for_function("document.fonts.status === 'loaded'")
+                # domcontentloaded, pas load : une sous-ressource
+                # distante survivant à l'assainissement ne doit pas
+                # bloquer le rendu 30 s — les fontes sont attendues
+                # explicitement juste après, avec leur propre borne
+                page.goto(Path(hp).resolve().as_uri(),
+                          wait_until="domcontentloaded", timeout=15000)
+                page.wait_for_function(
+                    "document.fonts.status === 'loaded'", timeout=8000)
                 shot = page.screenshot()
                 img = Image.open(io.BytesIO(shot)).convert("RGB")
                 if img.size != size:

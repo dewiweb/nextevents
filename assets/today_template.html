@@ -5,26 +5,27 @@
   charte (encre #141414, texte #efeae6), composition centrée avec le
   sigle Champs Libres en filigrane — pas de visuel : titre,
   intervenants et leurs qualités, animateur.
-  Rempli par nextevents/today.py via string.Template — variables :
-    $font_regular/$font_medium  fontes Oldschool Grotesk (base64 woff2)
-    $accent                     pastel de la card (pastille + filets)
-    $bg                         fond sombre (choisi dans la webui)
-    $light / $muted / $faint    texte principal / secondaire / discret
-    $variant                    « gt » si événement de série (grands
+  Rempli par nextevents/today.py via string.Template — variables
+  ($$ pour le littéral, sinon elles sont remplacées ici aussi) :
+    $$font_regular/$$font_medium  fontes Oldschool Grotesk (base64 woff2)
+    $$accent                    pastel de la card (pastille + filets)
+    $$bg                        fond sombre (choisi dans la webui)
+    $$light / $$muted / $$faint  texte principal / secondaire / discret
+    $$variant                   « gt » si événement de série (grands
                                 témoins…) : modèle com transposé en
                                 sombre — rond marine, titre majuscule
-    $badge_html                 pastille catégorie ou rond de série
-    $h1_size                    taille du titre selon sa longueur
-    $title                      titre (échappé HTML)
-    $subtitle_html              ligne(s) libres sous le titre —
+    $$badge_html                pastille catégorie ou rond de série
+    $$h1_size                   taille du titre selon sa longueur
+    $$title                     titre (échappé HTML)
+    $$subtitle_html             ligne(s) libres sous le titre —
                                 réalisateur, année, production…
                                 (vide = aucun espace occupé)
-    $speakers_label             « Avec » (vide si pas d'intervenant)
-    $speakers_html              blocs intervenant : nom + qualité
-    $footer_html                pied de page : « animé par » + notes
+    $$speakers_label            « Avec » (vide si pas d'intervenant)
+    $$speakers_html             blocs intervenant : nom + qualité
+    $$footer_html               pied de page : « animé par » + notes
                                 + mentions d'accessibilité
                                 (vide = aucun espace occupé)
-    $logo_mark                  logo Champs Libres (SVG, currentColor)
+    $$logo_mark                 logo Champs Libres (SVG, currentColor)
 -->
 <html lang="fr"><head><meta charset="utf-8">
 <style>
@@ -109,7 +110,7 @@ $theme_css
   <div class="watermark watermark--bl">$logo_mark</div>
   $badge_html
   <div class="spacer"></div>
-  <h1 style="font-size:${h1_size}px">$title</h1>
+  <h1 style="font-size:${h1_size}px" data-ed>$title</h1>
   $subtitle_html
   <div class="rule"></div>
   <div class="middle">

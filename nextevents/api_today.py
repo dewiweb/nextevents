@@ -5,7 +5,9 @@ comme le diaporama) qui coexistent — le dossier, poussé tel quel vers
 les partages, sert de source « dossier d'images » à OBS (l'ordre
 alphabétique des noms suit la chronologie)."""
 
+import html
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request, send_from_directory
@@ -70,6 +72,186 @@ def _today_file():
     slide-*) — None si le nom n'est pas un simple stem."""
     f = request.args.get("f") or "index"
     return f + ".html" if _stem_ok(f) else None
+
+
+# ——— assainissement du HTML soumis par l'éditeur WYSIWYG ———
+# Le fichier retouché est rendu par Playwright (JS actif) puis servi
+# aux players/OBS sans sandbox : un collage depuis le web ne doit pas
+# y injecter scripts, embarqués ni références distantes.
+# éléments supprimés avec leur contenu — rien de légitime dans une
+# diapo n'en a besoin
+_DROP_TAGS = {
+    "script", "iframe", "object", "embed", "form", "input", "button",
+    "textarea", "select", "option", "optgroup", "audio", "video",
+    "canvas", "link", "base", "frame", "frameset", "applet",
+    "marquee", "noscript", "template", "portal", "dialog",
+}
+# conservés uniquement dans <head> — un <style> collé en fin de body
+# recouvrirait la charte par la cascade
+_HEAD_ONLY_TAGS = {"style", "meta", "title"}
+# attributs désignant une ressource : seuls data: (fontes/images
+# embarquées) et # (ancres, <use>) sont acceptés — le reste devient
+# une requête sortante depuis le player, voire javascript:
+_URI_ATTRS = {
+    "src", "href", "xlink:href", "srcset", "poster", "background",
+    "action", "formaction",
+}
+# éléments vides : sérialisés sans balise fermante
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img",
+              "input", "link", "meta", "source", "track", "wbr"}
+_URL_CSS_RE = re.compile(r"url\s*\(\s*['\"]?([^)'\"]*)")
+_CSS_URL_RE = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.I | re.S)
+_CSS_IMPORT_RE = re.compile(r"@import\b[^;}]*;?", re.I)
+_BAD_CSS_RE = re.compile(
+    r"expression\s*\(|javascript\s*:|-moz-binding|behavior\s*:|@import",
+    re.I)
+_SVG_RE = re.compile(r"<svg\b.*?</svg\s*>", re.I | re.S)
+_SVG_BAD_RE = re.compile(
+    r"<(script|a|foreignobject)\b[^>]*>.*?</\1\s*>", re.I | re.S)
+_SVG_ON_RE = re.compile(r"\s+on\w+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)",
+                        re.I)
+_SVG_HREF_RE = re.compile(r"\s+(?:xlink:)?href\s*=\s*(['\"])(.*?)\1",
+                          re.I | re.S)
+_SVG_SLOT_RE = re.compile("\x00svg(\\d+)\x00")
+
+
+def _css_clean(css):
+    """Contenu d'un <style> conservé : les fontes/images sont en
+    data: — tout autre url() devient une data URI vide, @import et
+    les tokens actifs (expression, javascript:, -moz-binding,
+    behavior) sont retirés."""
+    css = _CSS_IMPORT_RE.sub("", css)
+    css = _CSS_URL_RE.sub(
+        lambda m: m.group(0)
+        if m.group(2).strip().lower().startswith("data:")
+        else "url(data:,)", css)
+    return _BAD_CSS_RE.sub("", css)
+
+
+def _svg_clean(svg):
+    """SVG inline (logos) extrait avant parsing — html.parser
+    casse les attributs camelCase (viewBox). Nettoyage minimal :
+    handlers on*, éléments actifs (script/a/foreignObject), href
+    non-#/data:."""
+    s = _SVG_ON_RE.sub("", svg)
+    s = _SVG_BAD_RE.sub("", s)
+    return _SVG_HREF_RE.sub(
+        lambda m: m.group(0)
+        if m.group(2).lstrip().lower().startswith(("#", "data:"))
+        else "", s)
+
+
+class _SlideSanitizer(HTMLParser):
+    """Resérialise le HTML en ne gardant que la structure attendue
+    d'une diapo : les balises non listées passent (sans leurs
+    attributs dangereux), les dangereuses partent avec leur contenu."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.out = []
+        self._drop = None   # balise supprimée en cours (imbrication)
+        self._depth = 0
+        self._head = 0
+        self._style = 0
+
+    @staticmethod
+    def _attr(name, val):
+        n = name.lower()
+        if n.startswith("on"):
+            return None
+        if val is None:
+            return name
+        v = val.strip()
+        if n in _URI_ATTRS and not v.lower().startswith(("data:", "#")):
+            return None
+        if n == "style" and (
+                _BAD_CSS_RE.search(v)
+                or any(not u.strip().lower().startswith("data:")
+                       for u in _URL_CSS_RE.findall(v))):
+            return None
+        return f'{name}="{html.escape(v, quote=True)}"'
+
+    def handle_decl(self, decl):
+        self.out.append("<!" + decl + ">")
+
+    def handle_starttag(self, tag, attrs):
+        self._tag(tag, attrs, False)
+
+    def handle_startendtag(self, tag, attrs):
+        self._tag(tag, attrs, True)
+
+    def _tag(self, tag, attrs, selfclose):
+        if self._drop:
+            if tag == self._drop and not selfclose:
+                self._depth += 1
+            return
+        if tag in _DROP_TAGS or (tag in _HEAD_ONLY_TAGS and not self._head):
+            if not selfclose:
+                self._drop, self._depth = tag, 1
+            return
+        if tag == "head":
+            self._head += 1
+        if tag == "style":
+            self._style += 1
+        self.out.append("<" + tag)
+        for name, val in attrs:
+            a = self._attr(name, val)
+            if a:
+                self.out.append(" " + a)
+        self.out.append(">")
+        if selfclose and tag not in _VOID_TAGS:
+            self.out.append("</" + tag + ">")
+
+    def handle_endtag(self, tag):
+        if self._drop:
+            if tag == self._drop:
+                self._depth -= 1
+                if not self._depth:
+                    self._drop = None
+            return
+        if tag == "head":
+            self._head -= 1
+        if tag == "style":
+            self._style -= 1
+        if tag not in _VOID_TAGS:
+            self.out.append("</" + tag + ">")
+
+    def handle_data(self, data):
+        if not self._drop:
+            # contenu des <style> conservés : même règle que les
+            # attributs — pas de référence distante ni de css actif
+            if self._style:
+                data = _css_clean(data)
+            self.out.append(html.escape(data, quote=False))
+
+    def handle_entityref(self, name):
+        if not self._drop:
+            self.out.append("&" + name + ";")
+
+    def handle_charref(self, name):
+        if not self._drop:
+            self.out.append("&#" + name + ";")
+
+
+def sanitize_slide_html(h):
+    """HTML retouché → HTML sûr d'être écrit/rendu/poussé.
+    Lève ValueError si la charpente de la diapo n'y est plus."""
+    svgs = []
+
+    def _stash(m):
+        svgs.append(_svg_clean(m.group(0)))
+        return f"\x00svg{len(svgs) - 1}\x00"
+
+    p = _SlideSanitizer()
+    p.feed(_SVG_RE.sub(_stash, h))
+    p.close()
+    out = _SVG_SLOT_RE.sub(
+        lambda m: svgs[int(m.group(1))], "".join(p.out))
+    # la carte et au moins une zone éditable doivent avoir survécu —
+    # sinon la diapo affichée serait vide
+    if 'class="card' not in out or "data-ed" not in out:
+        raise ValueError("structure de la diapo absente")
+    return out
 
 
 @bp.get("/api/today/events")
@@ -232,9 +414,11 @@ def api_today_html():
 
 @bp.post("/api/today/html")
 def api_today_html_save():
-    """Écrit un HTML retouché dans l'éditeur WYSIWYG, re-rend le PNG
-    et pousse vers les destinations configurées — mêmes effets que
-    POST /api/today, sans passer par les champs du formulaire."""
+    """Écrit un HTML retouché dans l'éditeur WYSIWYG (après
+    assainissement allowlist : pas de script/embarqué ni de référence
+    distante, structure de diapo requise), re-rend le PNG et pousse
+    vers les destinations configurées — mêmes effets que POST
+    /api/today, sans passer par les champs du formulaire."""
     from .sync import push_all
     from .today import render_today_png
 
@@ -245,6 +429,10 @@ def api_today_html_save():
     # les fontes base64 embarquées font ~500 ko — cap large au-delà
     if len(h) > 8 * 1024 * 1024:
         return jsonify(ok=False, errors=["HTML trop volumineux"]), 413
+    try:
+        h = sanitize_slide_html(h)
+    except ValueError as e:
+        return jsonify(ok=False, errors=[str(e)]), 400
     cfg = load_settings()
     out = resolve_out_dir(cfg)
     d = out / "today" / "html"
@@ -265,7 +453,7 @@ def api_today_html_save():
         errors.append(f"PNG : {e}")
     errors += push_all(out, cfg)
     return jsonify(ok=not errors, errors=errors,
-                   file="today/" + fname)
+                   file="today/html/" + fname)
 
 
 @bp.get("/today/")

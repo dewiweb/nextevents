@@ -91,8 +91,9 @@ def today_html(data, fonts):
     # fond clair choisi au colorpicker → jeu de texte sombre
     dark_txt = _lum(bg) > _LIGHT_BG_MIN
     speakers_html = "".join(
-        f'<div class="speaker"><span class="name">{html.escape(s["name"])}</span>'
-        + (f'<span class="qual">{html.escape(s["quality"])}</span>'
+        f'<div class="speaker"><span class="name" data-ed>'
+        f'{html.escape(s["name"])}</span>'
+        + (f'<span class="qual" data-ed>{html.escape(s["quality"])}</span>'
            if s.get("quality") else "")
         + "</div>"
         for s in data.get("speakers", [])
@@ -106,7 +107,8 @@ def today_html(data, fonts):
     footer_bits = []
     if moderator:
         footer_bits.append(
-            f'<div class="mod-line">{"Animée" if fem else "Animé"} par '
+            f'<div class="mod-line" data-ed>'
+            f'{"Animée" if fem else "Animé"} par '
             f"<b>{html.escape(moderator)}</b></div>")
     # lignes libres (partenaires, séance de dédicace…) — aucun espace
     # occupé si le champ est vide
@@ -114,14 +116,14 @@ def today_html(data, fonts):
         ln = ln.strip()
         if ln:
             footer_bits.append(
-                f'<div class="note-line">{html.escape(ln)}</div>')
+                f'<div class="note-line" data-ed>{html.escape(ln)}</div>')
     # mentions d'accessibilité (LSF, audiodescription…) — idem : aucun
     # espace occupé si le champ est vide
     for ln in (data.get("access") or "").splitlines():
         ln = ln.strip()
         if ln:
             footer_bits.append(
-                f'<div class="access-line">{html.escape(ln)}</div>')
+                f'<div class="access-line" data-ed>{html.escape(ln)}</div>')
     footer_html = (
         f'<div class="mod">{"".join(footer_bits)}</div>'
         if footer_bits else ""
@@ -154,7 +156,7 @@ def today_html(data, fonts):
     # ligne(s) libres sous le titre — réalisateur, année, production…
     # pour les projections ; vide = rien d'affiché
     sub_html = "".join(
-        f'<div class="subtitle">{html.escape(ln)}</div>'
+        f'<div class="subtitle" data-ed>{html.escape(ln)}</div>'
         for ln in (data.get("subtitle") or "").splitlines()
         if ln.strip())
     n = len(title)
@@ -384,9 +386,10 @@ def delete_today(stem, out_dir=None):
 
 def render_today_png(size, out_dir=None, stems=None):
     """Rend today/html/<stem>.html → today/<stem>.png, compagnon -qr
-    inclus. stems=None → tous les .html du dossier. Les PNG sont
-    d'abord supprimés : un screenshot raté ne doit pas pousser un PNG
-    périmé. Le manifeste est réécrit après le rendu."""
+    inclus. stems=None → tous les .html du dossier. Le PNG existant
+    est conservé si le screenshot échoue : mieux vaut une image
+    périmée sur les écrans qu'aucune image. Le manifeste est réécrit
+    après le rendu."""
     from .slide import render_all
 
     out = Path(out_dir) if out_dir else OUT_DIR
@@ -402,14 +405,13 @@ def render_today_png(size, out_dir=None, stems=None):
                 continue
             seen.add(st)
             src, png = hd / f"{st}.html", d / f"{st}.png"
-            png.unlink(missing_ok=True)
             if src.exists():
                 jobs.append((src, png))
                 wanted.append(png)
-    if jobs:
-        list(render_all(jobs, size=size))
+    done = set(render_all(jobs, size=size)) if jobs else set()
     write_manifest(d)
-    missing = [p.name for p in wanted if not p.exists()]
+    missing = [p.name for p in wanted
+               if p not in done or not p.exists()]
     if missing:
         raise RuntimeError(
             "rendu de la diapo du jour impossible : " + ", ".join(missing))
