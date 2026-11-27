@@ -1,4 +1,12 @@
-"""Blueprint « diapo du jour » : API /api/today/* et serving /today/*."""
+"""Blueprint « diapo du jour » : API /api/today/* et serving /today/*.
+
+today/ contient des diapos nommées par événement (slide-*.html/.png,
+comme le diaporama) qui coexistent — le dossier, poussé tel quel vers
+les partages, sert de source « dossier d'images » à OBS (l'ordre
+alphabétique des noms suit la chronologie)."""
+
+import re
+from pathlib import Path
 
 from flask import Blueprint, jsonify, request, send_from_directory
 
@@ -30,6 +38,9 @@ def _today_data(body):
         "note": str(body.get("note") or "").strip(),
         "access": str(body.get("access") or "").strip(),
         "series": str(body.get("series") or "").strip(),
+        # spec Date de l'événement (ex. « 05/12/26 · 19h30 ») —
+        # base du nommage slide-* ; vide pour une saisie hors liste
+        "date": str(body.get("date") or "").strip(),
     }
     # libellé canonique + logo éventuel de la série (réglage
     # « slug = Libellé | logo.png ») — le logo remplace le rond de
@@ -45,9 +56,20 @@ def _today_data(body):
     return data
 
 
+_STEM_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,120}")
+
+
+def _stem_ok(stem):
+    """Nom de fichier de diapo du jour : minuscules/chiffres/tirets —
+    jamais de chemin (ni « index »/« qr » historiques exclus)."""
+    return bool(stem) and bool(_STEM_RE.fullmatch(stem))
+
+
 def _today_file():
-    """index.html ou qr.html (slide série) — rien d'autre."""
-    return "qr.html" if request.args.get("f") == "qr" else "index.html"
+    """<stem>.html demandé par ?f= (« index »/« qr » historiques ou
+    slide-*) — None si le nom n'est pas un simple stem."""
+    f = request.args.get("f") or "index"
+    return f + ".html" if _stem_ok(f) else None
 
 
 @bp.get("/api/today/events")
@@ -82,10 +104,19 @@ def api_today_event(i):
     )
 
 
+@bp.get("/api/today/files")
+def api_today_files():
+    """Diapos du jour présentes dans today/ — galerie de la webui."""
+    from .today import list_today
+    return jsonify(files=list_today())
+
+
 @bp.post("/api/today")
 def api_today():
-    """Génère today/index.html depuis les champs édités dans la webui,
-    puis pousse vers les destinations configurées."""
+    """Génère la diapo du jour nommée d'après l'événement
+    (today/<stem>.html|.png, + compagnon -qr pour une série) puis
+    pousse vers les destinations configurées — sans écraser les
+    autres diapos du jour déjà préparées."""
     from .sync import push_all
     from .today import render_today_png, write_today
 
@@ -95,16 +126,16 @@ def api_today():
         return jsonify(ok=False, errors=["titre vide"]), 400
     cfg = load_settings()
     out = resolve_out_dir(cfg)
-    write_today(data, out)
+    stem = write_today(data, out)
     errors = []
     try:  # PNG à la même résolution que les autres diapos
         render_today_png(_slide.SIZES.get(
-            cfg.get("resolution"), _slide.DEFAULT_SIZE), out)
+            cfg.get("resolution"), _slide.DEFAULT_SIZE), out, [stem])
     except Exception as e:
         errors.append(f"PNG : {e}")
     errors += push_all(out, cfg)
-    return jsonify(ok=not errors, errors=errors,
-                   file="today/index.html")
+    return jsonify(ok=not errors, errors=errors, stem=stem,
+                   file=f"today/{stem}.html")
 
 
 @bp.post("/api/today/preview")
@@ -122,13 +153,58 @@ def api_today_preview():
         return jsonify(ok=False, errors=[str(e)])
 
 
+def _resync(s):
+    """Reproduit la suppression/modification sur les destinations
+    actives — les synchros suppriment les extras distants."""
+    from .sync import push_all
+    for e in push_all(resolve_out_dir(s), s):
+        print(f"  ! resynchro : {e}")
+
+
+def _bg_resync(s):
+    import threading
+    threading.Thread(target=_resync, args=(s,), daemon=True).start()
+
+
+@bp.delete("/api/today/<stem>")
+def api_today_delete_stem(stem):
+    """Supprime une diapo du jour nommée (son compagnon -qr aussi) —
+    local puis partages à la synchro."""
+    from .today import delete_today
+    if not _stem_ok(stem):
+        return jsonify(ok=False, error="nom invalide"), 400
+    if not delete_today(stem, resolve_out_dir()):
+        return jsonify(ok=False, error="diapo introuvable"), 404
+    _bg_resync(load_settings())
+    return jsonify(ok=True)
+
+
+@bp.post("/api/today/<stem>/regen")
+def api_today_regen(stem):
+    """Re-rend le PNG d'une diapo du jour depuis son HTML existant
+    (compagnon -qr inclus si présent), puis resynchronise."""
+    from .today import render_today_png
+    if not _stem_ok(stem):
+        return jsonify(ok=False, error="nom invalide"), 400
+    out = resolve_out_dir()
+    if not (out / "today" / f"{stem}.html").exists():
+        return jsonify(ok=False, error="html introuvable"), 404
+    s = load_settings()
+    try:
+        render_today_png(_slide.SIZES.get(
+            s.get("resolution"), _slide.DEFAULT_SIZE), out, [stem])
+    except Exception as e:
+        return jsonify(ok=False, error=str(e)), 500
+    _bg_resync(s)
+    return jsonify(ok=True)
+
+
 @bp.delete("/api/today")
 def api_today_delete():
-    """Retire la diapo du jour : today/ vidé en local puis resynchro —
-    les synchros suppriment les extras distants (le dossier vide et le
-    manifeste vide restent, pour que le retrait se propage)."""
-    import threading
-
+    """Retire toutes les diapos du jour : today/ vidé en local puis
+    resynchro — les synchros suppriment les extras distants (le
+    dossier vide et le manifeste vide restent, pour que le retrait
+    se propage)."""
     out = resolve_out_dir()
     d = out / "today"
     if not d.is_dir():
@@ -137,22 +213,18 @@ def api_today_delete():
         if p.is_file():
             p.unlink()
     write_manifest(d)   # manifeste vide : le retrait se propage
-    s = load_settings()
-
-    def _rs():
-        from .sync import push_all
-        for e in push_all(resolve_out_dir(s), s):
-            print(f"  ! resynchro : {e}")
-
-    threading.Thread(target=_rs, daemon=True).start()
+    _bg_resync(load_settings())
     return jsonify(ok=True)
 
 
 @bp.get("/api/today/html")
 def api_today_html():
-    """HTML actuel de today/index.html (ou qr.html) — chargé par
-    l'éditeur de la webui (mode source)."""
-    p = resolve_out_dir() / "today" / _today_file()
+    """HTML actuel de la diapo du jour demandée (?f=<stem>) — chargé
+    par l'éditeur de la webui (mode source)."""
+    fname = _today_file()
+    if fname is None:
+        return jsonify(ok=False, error="fichier invalide"), 400
+    p = resolve_out_dir() / "today" / fname
     if not p.exists():
         return jsonify(ok=False, error="diapo pas encore générée"), 404
     return jsonify(ok=True, html=p.read_text("utf-8"))
@@ -177,6 +249,8 @@ def api_today_html_save():
     out = resolve_out_dir(cfg)
     d = out / "today"
     fname = _today_file()
+    if fname is None:
+        return jsonify(ok=False, errors=["fichier invalide"]), 400
     if not (d / fname).exists():
         return jsonify(
             ok=False,
@@ -185,7 +259,8 @@ def api_today_html_save():
     errors = []
     try:
         render_today_png(_slide.SIZES.get(
-            cfg.get("resolution"), _slide.DEFAULT_SIZE), out)
+            cfg.get("resolution"), _slide.DEFAULT_SIZE), out,
+            [fname.removesuffix(".html")])
     except Exception as e:
         errors.append(f"PNG : {e}")
     errors += push_all(out, cfg)
@@ -201,7 +276,8 @@ def today_page():
 
 @bp.get("/today/<path:f>")
 def today_file(f):
-    """qr.html (slide série) — l'aperçu de l'éditeur y accède."""
-    if f not in ("index.html", "qr.html"):
+    """Diapos du jour nommées (slide-*.html, compagnons -qr) — les
+    aperçus de l'éditeur et de la galerie y accèdent."""
+    if Path(f).name != f or not f.endswith(".html"):
         return "introuvable", 404
     return send_from_directory(resolve_out_dir() / "today", f)

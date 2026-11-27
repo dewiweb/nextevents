@@ -297,13 +297,26 @@ def qr_html(series, bg, fonts, series_map=""):
     )
 
 
+def today_stem(data):
+    """Nom de fichier de la diapo du jour — même convention que le
+    diaporama (slide-AAAA-MM-JJ-HHhMM-slug) : l'ordre alphabétique
+    suit la chronologie, régénérer le même événement écrase le même
+    fichier. Sans date connue (saisie hors liste) : préfixe zz."""
+    from .slide import slide_name
+    ev = {"title": data.get("title") or "",
+          "specs": {"Date": data.get("date") or ""}}
+    return slide_name(ev, 1)
+
+
 def write_today(data, out_dir=None):
-    """Écrit today/index.html (+ today/qr.html si l'événement appartient
-    à une série) et renvoie le chemin de l'index."""
+    """Écrit today/<stem>.html (+ today/<stem>-qr.html si l'événement
+    appartient à une série) et renvoie le stem. Plusieurs diapos du
+    jour coexistent dans today/ — le dossier poussé vers les partages
+    sert de source « dossier d'images » à OBS."""
     out = Path(out_dir) if out_dir else OUT_DIR
     d = out / "today"
     d.mkdir(parents=True, exist_ok=True)
-    dest = d / "index.html"
+    stem = today_stem(data)
     series = (data.get("series") or "").strip()
     bg = data.get("bg") or ("#16203f" if series else "#141414")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", bg):
@@ -311,43 +324,92 @@ def write_today(data, out_dir=None):
         # templates — hex strict ou repli (même règle que today_html)
         bg = "#16203f" if series else "#141414"
     fonts = ensure_fonts()
-    atomic_write(dest, today_html(data, fonts))
+    atomic_write(d / f"{stem}.html", today_html(data, fonts))
     if series:
         from .settings import load_settings
         smap = (load_settings() or {}).get("series_map", "")
-        atomic_write(d / "qr.html", qr_html(series, bg, fonts, smap))
+        atomic_write(d / f"{stem}-qr.html",
+                     qr_html(series, bg, fonts, smap))
     else:
-        # pas de série : pas de slide QR — on supprime les restes d'une
-        # éventuelle génération précédente
-        for f in ("qr.html", "qr.png"):
+        # pas de série : pas de slide QR pour cette diapo — on supprime
+        # un éventuel compagnon laissé par une génération précédente
+        for f in (f"{stem}-qr.html", f"{stem}-qr.png"):
             p = d / f
             if p.exists():
                 p.unlink()
-    return dest
+    return stem
 
 
-def render_today_png(size, out_dir=None):
-    """Rend today/index.html en today/index.png (+ qr.html → qr.png si
-    présent) à la résolution `size` (même réglage que les autres
-    diapos). Renvoie le chemin du PNG principal."""
+def list_today(out_dir=None):
+    """Diapos du jour présentes : stems des *.png hors compagnons -qr
+    (le QR se rejoint via le sélecteur de l'éditeur) + has_qr + mtime
+    (la galerie cache-buste les vignettes)."""
+    out = Path(out_dir) if out_dir else OUT_DIR
+    d = out / "today"
+    if not d.is_dir():
+        return []
+    return [
+        {"stem": p.stem, "mtime": int(p.stat().st_mtime),
+         "has_qr": (d / f"{p.stem}-qr.png").is_file()}
+        for p in sorted(d.glob("*.png"))
+        if not p.stem.endswith("-qr")
+    ]
+
+
+def delete_today(stem, out_dir=None):
+    """Supprime today/<stem>.* et son compagnon -qr (ou sa diapo si le
+    stem est un -qr) ; le manifeste réécrit propage le retrait.
+    Renvoie le nombre de fichiers supprimés."""
+    out = Path(out_dir) if out_dir else OUT_DIR
+    d = out / "today"
+    # compagnon -qr moderne ; le couple index/qr historique garde
+    # son nommage court
+    stems = {stem, stem.removesuffix("-qr"), stem + "-qr"}
+    if stem == "index":
+        stems.add("qr")
+    removed = 0
+    for s in stems:
+        for ext in (".html", ".png"):
+            p = d / f"{s}{ext}"
+            if p.exists():
+                p.unlink()
+                removed += 1
+    if removed:
+        write_manifest(d)
+    return removed
+
+
+def render_today_png(size, out_dir=None, stems=None):
+    """Rend today/<stem>.html → today/<stem>.png, compagnon -qr inclus.
+    stems=None → tous les .html du dossier. Les PNG sont d'abord
+    supprimés : un screenshot raté ne doit pas pousser un PNG périmé.
+    Le manifeste est réécrit après le rendu."""
     from .slide import render_all
 
     out = Path(out_dir) if out_dir else OUT_DIR
-    src = out / "today" / "index.html"
-    png = out / "today" / "index.png"
-    qr_src = out / "today" / "qr.html"
-    qr_png = out / "today" / "qr.png"
-    # supprimer les PNG avant le rendu : si le screenshot échoue, un
-    # PNG périmé ne doit pas être poussé avec le HTML frais
-    png.unlink(missing_ok=True)
-    qr_png.unlink(missing_ok=True)
-    jobs = [(src, png)]
-    if qr_src.exists():
-        jobs.append((qr_src, qr_png))
-    list(render_all(jobs, size=size))
-    if not png.exists():
-        raise RuntimeError("rendu de la diapo du jour impossible")
+    d = out / "today"
+    if stems is None:
+        stems = [p.stem for p in d.glob("*.html")]
+    jobs, wanted, seen = [], [], set()
+    for s in stems:
+        s = s.removesuffix("-qr")  # un compagnon seul rend la paire
+        for st in (s, s + "-qr"):
+            if st in seen:
+                continue
+            seen.add(st)
+            src, png = d / f"{st}.html", d / f"{st}.png"
+            png.unlink(missing_ok=True)
+            if src.exists():
+                jobs.append((src, png))
+                wanted.append(png)
+    if jobs:
+        list(render_all(jobs, size=size))
+    write_manifest(d)
+    missing = [p.name for p in wanted if not p.exists()]
+    if missing:
+        raise RuntimeError(
+            "rendu de la diapo du jour impossible : " + ", ".join(missing))
     # manifeste du jeu — les synchros le poussent en dernier comme
     # marqueur d'intégrité, comme pour le diaporama principal
     write_manifest(out / "today")
-    return png
+    return wanted[0] if wanted else None

@@ -457,13 +457,12 @@ async function refresh(){
     if (cur) ssel.value = cur;
   }
   // l'aperçu reste si un live-preview srcdoc est affiché, même quand
-  // index.html n'existe pas encore sur le disque
-  fetch('/today/index.html', {method:'HEAD'})
+  // le fichier ouvert n'existe pas encore sur le disque
+  fetch('/today/' + todayFile + '.html', {method:'HEAD'})
     .then(r => showTodayTools(r.ok || !!t_frame().srcdoc))
     .catch(() => {});
-  fetch('/today/qr.html', {method:'HEAD'}).then(r => {
-    document.getElementById('t_files').style.display = r.ok ? '' : 'none';
-  }).catch(() => {});
+  refreshQrTab();
+  refreshTodayGallery();
 }
 // slide-AAAA-MM-JJ-HHhMM-slug.png → "04/10 · 16h00 · le cueilleur de moire"
 function prettyName(n){
@@ -702,6 +701,8 @@ function collectToday(){
     moderator:t_mod.value, speakers, note:t_note.value,
     access:t_access.value,
     tag:ev.tag||'', color:ev.color||null, bg:todayBg,
+    // spec Date de l'événement : base du nommage slide-* côté serveur
+    date:ev.date||'',
     series:ev.series||document.getElementById('t_series_sel').value};
 }
 // live-preview : HTML généré côté serveur injecté dans l'iframe (srcdoc)
@@ -808,13 +809,11 @@ async function genToday(){
   el.textContent = r.ok ? 'générée ✓ envoyée sur les partages'
     : 'échec : '+(r.errors||[r.error||'erreur']).join(' ; ');
   if (r.ok){
-    // le fichier disque est la nouvelle référence
+    // le fichier disque est la nouvelle référence — la diapo
+    // générée s'ouvre dans l'éditeur (fichier nommé, pas index)
     previewDirty = false; srcDirty = false;
     document.getElementById('t_prev').dataset.loaded = '1';
-    showTodayTools(true);
-    if (todaySrcMode) await toggleTodaySrc();
-    await setTodayFile('index');
-    refreshQrTab();
+    await setTodayBase(r.stem || 'index');
   }
 }
 
@@ -889,26 +888,120 @@ function showTodayTools(on){
   }
   if (!on) delete p.dataset.loaded;
 }
-// today/ peut contenir deux diapos : index.html (diapo du jour) et
-// qr.html (slide série). Le sélecteur bascule l'aperçu/éditeur.
+// today/ contient des diapos nommées par événement (slide-*.html,
+// ordre alphabétique = chronologie) + leurs compagnons -qr (slide
+// série). todayFile = stem du fichier ouvert dans l'éditeur ;
+// todayBase() = sa diapo de base ; le compagnon QR de « index »
+// garde le nom historique « qr ».
 let todayFile = 'index';
+function todayBase(){
+  return todayFile === 'qr' ? 'index'
+       : todayFile.endsWith('-qr') ? todayFile.slice(0, -3)
+       : todayFile;
+}
+function qrStem(base){ return base === 'index' ? 'qr' : base + '-qr'; }
+// f = 'index' (diapo) ou 'qr' (compagnon série de la diapo ouverte)
 async function setTodayFile(f){
-  if (f !== todayFile && (previewDirty || srcDirty) &&
+  const target = f === 'qr' ? qrStem(todayBase()) : todayBase();
+  if (target !== todayFile && (previewDirty || srcDirty) &&
       !await askConfirm('Des retouches ne sont pas enregistrées — ' +
                         'changer de diapo les abandonne. Continuer ?'))
     return;
   previewDirty = false; srcDirty = false;
-  todayFile = f;
+  todayFile = target;
   document.getElementById('tf_index').classList.toggle('on', f==='index');
   document.getElementById('tf_qr').classList.toggle('on', f==='qr');
-  document.getElementById('t_full').href = '/today/' + f + '.html';
+  document.getElementById('t_full').href = '/today/' + target + '.html';
   if (todaySrcMode) await toggleTodaySrc();
   loadTodayPreview();
 }
+// ouvre une diapo nommée dans l'éditeur (galerie ✎ ou fin de
+// génération) — même garde-fou que pour le changement diapo/QR
+async function setTodayBase(stem){
+  if (stem !== todayBase() && (previewDirty || srcDirty) &&
+      !await askConfirm('Des retouches ne sont pas enregistrées — ' +
+                        'changer de diapo les abandonne. Continuer ?'))
+    return;
+  previewDirty = false; srcDirty = false;
+  todayFile = stem;
+  document.getElementById('tf_index').classList.add('on');
+  document.getElementById('tf_qr').classList.remove('on');
+  document.getElementById('t_full').href = '/today/' + stem + '.html';
+  if (todaySrcMode) await toggleTodaySrc();
+  showTodayTools(true);
+  loadTodayPreview();
+  refreshQrTab();
+  _tgalSig = ''; refreshTodayGallery();   // resurligne la diapo ouverte
+}
 function refreshQrTab(){
-  fetch('/today/qr.html', {method:'HEAD'}).then(r => {
-    document.getElementById('t_files').style.display = r.ok ? '' : 'none';
-  }).catch(() => {});
+  fetch('/today/' + qrStem(todayBase()) + '.html', {method:'HEAD'})
+    .then(r => {
+      document.getElementById('t_files').style.display =
+        r.ok ? '' : 'none';
+    }).catch(() => {});
+}
+// ——— galerie des diapos du jour (dossier today/) ———
+let _tgalSig = '';
+async function refreshTodayGallery(){
+  let j;
+  try { j = await api('/api/today/files'); } catch(e){ return; }
+  const files = j.files || [];
+  // mtime dans la signature : un re-rendu (↻/enregistrer) change la
+  // vignette et force le rebuild — le ?t= casse le cache navigateur
+  const sig = JSON.stringify(files) + '|' + todayFile;
+  if (sig === _tgalSig) return;
+  _tgalSig = sig;
+  const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+                            .replace(/>/g,'&gt;');
+  document.getElementById('t_grid').innerHTML = files.map(f =>
+    `<div class="cell${f.stem === todayBase() ? ' on' : ''}">
+      <a href="/today/${f.stem}.html" target="_blank">
+        <img loading="lazy" src="/slides/today/${f.stem}.png?t=${f.mtime}"></a>
+      <div class="caption" title="${f.stem}.png">${esc(
+        prettyName(f.stem + '.png'))}${f.has_qr ? ' · QR' : ''}</div>
+      <div class="acts">
+        <button data-tedit="${f.stem}" title="Éditer dans l'aperçu">✎</button>
+        <button data-tregen="${f.stem}"
+          title="Re-rendre le PNG depuis le HTML">↻</button>
+        <button data-tdel="${f.stem}" title="Supprimer la diapo">✕</button>
+      </div></div>`).join('') ||
+    '<p class="empty">Aucune diapo du jour — « Générer et envoyer » ' +
+    'en écrit une nommée d\'après l\'événement.</p>';
+}
+document.getElementById('t_grid').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.tedit) await setTodayBase(b.dataset.tedit);
+  else if (b.dataset.tregen){
+    b.disabled = true;
+    const stem = b.dataset.tregen;
+    let r;
+    try { r = await api('/api/today/' + stem + '/regen',
+                        {method:'POST'}); }
+    catch(err){ r = {error: String(err)}; }
+    b.disabled = false;
+    if (r && !r.ok) toast('Re-rendu : ' + (r.error || '?'), false);
+    _tgalSig = ''; refreshTodayGallery();
+    if (stem === todayBase()) loadTodayPreview();
+  }
+  else if (b.dataset.tdel) await delTodayStem(b.dataset.tdel);
+});
+async function delTodayStem(stem){
+  if (!await askConfirm('Supprimer « ' + stem + ' » ?\nSes fichiers ' +
+      'sont supprimés en local puis sur les partages à la synchro.'))
+    return;
+  let r;
+  try { r = await api('/api/today/' + stem, {method:'DELETE'}); }
+  catch(e){ r = {error: String(e)}; }
+  if (!r.ok){
+    toast('Suppression : ' + (r.error || '?'), false);
+    return;
+  }
+  if (stem === todayBase() || qrStem(todayBase()) === stem){
+    todayFile = 'index';          // la diapo ouverte vient de partir
+    showTodayTools(false);
+  }
+  _tgalSig = ''; refreshTodayGallery();
 }
 // l'aperçu remplit la colonne : la diapo fait 1920×1080 fixe, on adapte
 // l'échelle à la largeur dispo (le conteneur garde le ratio 16/9)
@@ -1035,13 +1128,14 @@ async function saveTodayHtml(){
   }
 }
 async function delToday(){
-  if (!await askConfirm('Retirer la diapo du jour ?\nLes fichiers ' +
+  const stem = todayBase();
+  if (!await askConfirm('Retirer « ' + stem + ' » ?\nSes fichiers ' +
       'today/ sont supprimés en local puis sur les partages à la ' +
       'synchro.')) return;
   const btn = document.getElementById('t_delbtn');
   btn.disabled = true;
   let r;
-  try { r = await api('/api/today', {method:'DELETE'}); }
+  try { r = await api('/api/today/' + stem, {method:'DELETE'}); }
   catch(e){ r = {error: String(e)}; }
   finally { btn.disabled = false; }
   const el = document.getElementById('t_gen');
@@ -1057,7 +1151,7 @@ async function delToday(){
   document.getElementById('tf_index').classList.add('on');
   document.getElementById('tf_qr').classList.remove('on');
   showTodayTools(false);
-  refreshQrTab();
+  _tgalSig = ''; refreshTodayGallery();
 }
 function flashSaved(ok, err){
   const el = document.getElementById('saved');

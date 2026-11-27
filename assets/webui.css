@@ -150,3 +150,5 @@ button.sm{padding:6px 14px;font-size:13px}
  border:1px solid #302f2e;border-radius:7px;width:28px;height:28px;
  font-size:14px;cursor:pointer;padding:0;line-height:1}
 .cell .acts button:hover{background:#e3c2b7;color:#141414}
+/* diapo du jour ouverte dans l'éditeur — repère visuel en galerie */
+.cell.on a{outline:2px solid #f6e3bb;outline-offset:-2px}
