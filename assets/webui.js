@@ -672,9 +672,9 @@ async function prefillToday(){
     todayBg = BG_CHOICES[0][0]; bgAuto = false; buildBgPalette();
   }
   // nouvel événement = nouvelle session d'édition : l'aperçu repart
-  // des champs, d'éventuelles retouches d'une diapo précédente ne
-  // bloquent plus le live-preview
-  previewDirty = false; srcDirty = false;
+  // des champs — choisir un événement est le geste explicite qui fait
+  // quitter la diapo existante ouverte dans l'éditeur
+  previewDirty = false; srcDirty = false; editingFile = null;
   document.getElementById('t_title').value = e.title || '';
   document.getElementById('t_sub').value = '';
   document.getElementById('t_mod').value = e.moderator || '';
@@ -712,6 +712,13 @@ function collectToday(){
 // écraser ces retouches, il suspend juste sa mise à jour
 // srcDirty : le textarea « Source HTML » diffère du fichier sur disque
 let previewDirty = false, srcDirty = false;
+// l'aperçu a deux rôles exclusifs : brouillon des champs (srcdoc) ou
+// éditeur d'un fichier today/ existant. editingFile = stem du fichier
+// affiché, null en mode brouillon. Une diapo ouverte depuis la
+// galerie n'est jamais remplacée par les champs — seule celle qui
+// vient d'être générée depuis ces mêmes champs (lastGenStem) suit
+// encore le formulaire
+let editingFile = null, lastGenStem = null;
 function armPreviewEdit(){
   const d = t_frame().contentDocument;
   if (d && d.body){
@@ -740,6 +747,16 @@ function liveTodayPreview(){
         'pour publier';
       return;
     }
+    // une diapo existante est ouverte dans l'éditeur : les champs
+    // décrivent la prochaine génération, pas ce fichier — sinon un
+    // formulaire rempli d'un autre événement écraserait l'aperçu (et
+    // « Enregistrer » écrirait ces données dans le mauvais fichier)
+    if (editingFile && todayBase() !== lastGenStem){
+      document.getElementById('t_gen').textContent =
+        '« ' + editingFile + ' » ouverte — les champs décrivent la ' +
+        'prochaine génération, pas cette diapo';
+      return;
+    }
     const d = collectToday();
     if (!d.title.trim()) return;
     let r;
@@ -762,6 +779,7 @@ function liveTodayPreview(){
       armPreviewEdit();
       p.style.opacity = '1';
     };
+    editingFile = null;   // l'aperçu n'est plus le fichier disque
     f.removeAttribute('src');
     f.srcdoc = r.html;
     // la srcdoc affichée n'est pas le fichier poussé : le statut le dit
@@ -810,10 +828,13 @@ async function genToday(){
     : 'échec : '+(r.errors||[r.error||'erreur']).join(' ; ');
   if (r.ok){
     // le fichier disque est la nouvelle référence — la diapo
-    // générée s'ouvre dans l'éditeur (fichier nommé, pas index)
+    // générée s'ouvre dans l'éditeur (fichier nommé, pas index) ;
+    // les champs la décrivent encore : leurs retouches peuvent la
+    // prévisualiser
     previewDirty = false; srcDirty = false;
+    lastGenStem = r.stem || 'index';
     document.getElementById('t_prev').dataset.loaded = '1';
-    await setTodayBase(r.stem || 'index');
+    await setTodayBase(lastGenStem);
   }
 }
 
@@ -999,6 +1020,7 @@ async function delTodayStem(stem){
   }
   if (stem === todayBase() || qrStem(todayBase()) === stem){
     todayFile = 'index';          // la diapo ouverte vient de partir
+    editingFile = null;
     showTodayTools(false);
   }
   _tgalSig = ''; refreshTodayGallery();
@@ -1014,6 +1036,7 @@ window.addEventListener('resize', fitTodayPreview);
 function loadTodayPreview(){
   const f = t_frame();
   previewDirty = false;
+  editingFile = todayFile;      // l'aperçu redevient le fichier disque
   delete f.dataset.lastHtml;    // la source redevient le fichier disque
   // cache-bust : index.html vient d'être réécrit
   f.onload = armPreviewEdit;
@@ -1100,7 +1123,8 @@ async function saveTodayHtml(){
     h = document.getElementById('t_html').value;
   } else {
     const d = t_frame().contentDocument;
-    if (!d || !d.documentElement){
+    if (!d || !d.documentElement ||
+        (!editingFile && !t_frame().srcdoc)){
       el.textContent = 'aperçu vide — génère d\'abord la diapo';
       btn.disabled = false;
       return;
@@ -1111,9 +1135,31 @@ async function saveTodayHtml(){
     // l'édition dans l'aperçu affiché
     d.body && (d.body.contentEditable = 'true');
   }
+  let f = todayFile;
+  if (!editingFile){
+    // brouillon (aperçu srcdoc) : la diapo décrite par les champs
+    // n'a pas encore de fichier — on la génère pour connaître son
+    // stem, sinon les retouches s'écriraient dans la diapo d'un
+    // autre événement restée ouverte dans l'éditeur
+    let g;
+    try {
+      g = await api('/api/today', {method:'POST', body:collectToday()});
+    } catch(e){ g = {error: String(e)}; }
+    if (!g || !g.ok){
+      el.textContent = 'enregistrement : ' +
+        ((g && g.errors) || [(g && g.error) || 'erreur']).join(' ; ');
+      btn.disabled = false;
+      return;
+    }
+    f = lastGenStem = g.stem || 'index';
+    todayFile = f;
+    document.getElementById('tf_index').classList.add('on');
+    document.getElementById('tf_qr').classList.remove('on');
+    document.getElementById('t_full').href = '/today/' + f + '.html';
+  }
   let r;
   try {
-    r = await api('/api/today/html?f=' + todayFile,
+    r = await api('/api/today/html?f=' + f,
       {method:'POST', body:{html:h}});
   } catch(e){ r = {error: String(e)}; }
   finally { btn.disabled = false; }
@@ -1125,6 +1171,8 @@ async function saveTodayHtml(){
     // d'avant enregistrement en revenant à l'aperçu)
     previewDirty = false; srcDirty = false;
     loadTodayPreview();
+    refreshQrTab();
+    _tgalSig = ''; refreshTodayGallery();   // vignette re-rendue
   }
 }
 async function delToday(){
@@ -1148,6 +1196,7 @@ async function delToday(){
   // sinon un futur live-preview au HTML identique serait sauté
   delete f.dataset.lastHtml;
   todayFile = 'index';
+  editingFile = null;
   document.getElementById('tf_index').classList.add('on');
   document.getElementById('tf_qr').classList.remove('on');
   showTodayTools(false);
