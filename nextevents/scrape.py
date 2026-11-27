@@ -1,6 +1,7 @@
 """Scraping de leschampslibres.fr : listes catégories et pages de détail."""
 
 import datetime
+import html
 import re
 from urllib.parse import urljoin
 
@@ -89,6 +90,19 @@ def _color_from_classes(classes, prefix):
     return None
 
 
+def _plain(s):
+    """Texte brut d'une extraction : get_text ne retire que les
+    balises réelles ; certaines valeurs du CMS sont du HTML
+    doublement échappé («&lt;em&gt;Payant&lt;/em&gt;» rendu en texte
+    littéral) — on décode les entités une fois puis on élimine le
+    balisage restant, sinon les balises s'afficheraient sur la diapo."""
+    if not s:
+        return s
+    s = html.unescape(s)
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", " ", s)
+    return " ".join(s.split())
+
+
 def parse_card(card):
     """Extrait les infos d'une carte .v-event de la liste."""
     link = card.select_one("a.v-event__link")
@@ -101,12 +115,12 @@ def parse_card(card):
         icon = spec.select_one("svg[aria-label]")
         text = spec.select_one(".v-event__text")
         if icon and text:
-            specs[icon["aria-label"]] = " ".join(text.get_text().split())
+            specs[icon["aria-label"]] = _plain(text.get_text())
     return {
-        "title": " ".join(link.get_text().split()),
+        "title": _plain(link.get_text()),
         "url": urljoin(BASE, link["href"]),
         "card_img": urljoin(BASE, img["src"]) if img else None,
-        "tag": " ".join(tag.get_text().split()) if tag else None,
+        "tag": _plain(tag.get_text()) if tag else None,
         "color": _color_from_classes(card.get("class"), "v-event"),
         "specs": specs,
     }
@@ -188,16 +202,16 @@ def site_detail_enrich(url, title=None, series_tbl=None):
             junk.decompose()
         text = "\n".join(
             ln for ln in (
-                " ".join(p.get_text(" ").split())
+                _plain(p.get_text(" "))
                 for p in intro_long.select("p")
             ) if ln
-        ) or " ".join(intro_long.get_text(" ").split())
+        ) or _plain(intro_long.get_text(" "))
         # espaces invisibles du CMS (aussi pour _extract_note)
         text = re.sub(r"[​­]", "", text)
         text = re.sub(r"[  ]", " ", text)
         # le titre du site porte parfois « avec X » absent du titre OA
         h1 = soup.select_one("h1")
-        site_title = " ".join(h1.get_text().split()) if h1 else title
+        site_title = _plain(h1.get_text()) if h1 else title
         speakers, moderator = _extract_people(
             intro_long, site_title, text)
         if not speakers:
@@ -333,13 +347,13 @@ def parse_detail(ev, series_tbl=None):
         ev["color"] = color
 
     cap = soup.select_one(".v-banner__caption")
-    ev["credit"] = " ".join(cap.get_text().split()) if cap else ""
+    ev["credit"] = _plain(cap.get_text()) if cap else ""
 
     intro = soup.select_one(".s-introduction:not(.s-introduction--long)") or soup.select_one(".s-introduction")
     if intro:
         for junk in intro.select("nav, .c-breadcrumb"):
             junk.decompose()
-        ev["desc"] = " ".join(intro.get_text(" ").split())
+        ev["desc"] = _plain(intro.get_text(" "))
 
     # description détaillée : intervenants (noms en <strong>) et animateur
     intro_long = soup.select_one(".s-introduction--long")
@@ -348,10 +362,10 @@ def parse_detail(ev, series_tbl=None):
             junk.decompose()
         ev["desc_long"] = "\n".join(
             ln for ln in (
-                " ".join(p.get_text(" ").split())
+                _plain(p.get_text(" "))
                 for p in intro_long.select("p")
             ) if ln
-        ) or " ".join(intro_long.get_text(" ").split())
+        ) or _plain(intro_long.get_text(" "))
         ev["speakers"], ev["moderator"] = _extract_people(
             intro_long, ev["title"], ev["desc_long"])
         ev["note"] = _extract_note(ev["desc_long"])
@@ -368,7 +382,7 @@ def parse_detail(ev, series_tbl=None):
             m = re.search(r"sprite-([a-z-]+)", use["href"])
             label = SPRITE_LABELS.get(m.group(1)) if m else None
             if label and label not in ev["specs"]:
-                ev["specs"][label] = " ".join(text.get_text().split())
+                ev["specs"][label] = _plain(text.get_text())
 
     # appartenance à une série : lien « En savoir plus » ou <h2> au nom
     # d'une série suivie (series_map ou SERIES) — présent sur une
@@ -383,11 +397,11 @@ def parse_detail(ev, series_tbl=None):
     # OpenAgenda (publics / accessibility) — extraction directe, sans
     # requête supplémentaire
     aud = soup.select_one(".v-audience__intending .v-audience__tag")
-    ev["audience"] = " ".join(aud.get_text(" ").split()) if aud else ""
+    ev["audience"] = _plain(aud.get_text(" ")) if aud else ""
     if ev["audience"]:
         ev["specs"]["Public"] = ev["audience"]
     ev["access_venue"] = [
-        " ".join(li.get_text(" ").split())
+        _plain(li.get_text(" "))
         for li in soup.select(".v-audience__accessibility .v-audience__item")
         if li.get_text(strip=True)
     ]
@@ -717,13 +731,13 @@ def _extract_people(intro_long, title, text):
     # noms en <strong>/<b> : la qualité est le texte jusqu'au suivant
     strongs = []
     for st in (intro_long.select("strong, b") if intro_long else []):
-        name = " ".join(st.get_text().split())
+        name = _plain(st.get_text())
         bits = []
         for sib in st.next_siblings:
             if getattr(sib, "name", None) in ("strong", "b", "br", "p"):
                 break
             bits.append(sib.get_text() if hasattr(sib, "get_text") else str(sib))
-        strongs.append((name, "".join(bits)))
+        strongs.append((name, _plain("".join(bits))))
     quals = [_clean_quality(q) for _, q in strongs]
     for i, q in enumerate(quals):
         if q in ("et", "&") and i + 1 < len(quals):

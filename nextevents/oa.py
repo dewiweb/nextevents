@@ -25,6 +25,7 @@ from bs4 import BeautifulSoup
 
 from .scrape import (
     DEFAULT_CATEGORIES, _extract_access, _extract_note, _extract_people,
+    _plain,
 )
 from .series import series_match
 
@@ -85,6 +86,11 @@ def _norm_ws(text):
 def _clean_md(text):
     """Markdown-lite OA → texte plat (extraction, specs, UI)."""
     text = _norm_ws(text)
+    # les champs OA riches (longDescription, conditions…) peuvent
+    # transporter du HTML — sans ça les balises s'afficheraient dans
+    # les specs et les champs de la webui
+    text = re.sub(r"<[a-zA-Z/!][^>]*>", " ", text)
+    text = re.sub(r"[^\S\n]{2,}", " ", text)
     text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)   # **gras**
     text = re.sub(r"__(.+?)__", r"\1", text)       # __gras__
     text = re.sub(r"(?<!\w)\*(.+?)\*(?!\w)", r"\1", text)  # *ital*
@@ -206,7 +212,10 @@ def _base_map(e, cat_value, cat_label, public_label, kws, cond, timings,
     if lieu:
         specs["Lieu"] = lieu
     if cond:
-        specs["Tarif"] = cond[:1].upper() + cond[1:]
+        # conditions.fr est un champ riche OA : HTML possible
+        cond = _plain(cond)
+        if cond:
+            specs["Tarif"] = cond[:1].upper() + cond[1:]
     if public_label:
         pub = PUBLIC_LABEL.get(public_label, public_label)
         if age and age.get("min"):
@@ -300,6 +309,7 @@ def _map_v2(e, cat_opts, pub_opts, agenda, series_map=None,
         # « dateRange » éditorial (« 4 septembre 2026 - 2 juillet
         # 2027, certains vendredis ») vaut mieux que « permanente »
         dr = (e.get("dateRange") or {}).get("fr", "")
+        dr = _plain(dr)
         dr = re.sub(r"\s*undefined\s*", " ", dr).strip(" ,")
         if dr:
             ev["specs"]["Date"] = dr
