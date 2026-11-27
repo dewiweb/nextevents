@@ -514,6 +514,18 @@ let todayBg = BG_CHOICES[0][0];
 // défait si l'événement/série suivant n'en a pas — un choix manuel
 // de l'utilisateur n'est jamais écrasé
 let bgAuto = false;
+// puits « couleur libre » — input color natif masqué, ouvert par la
+// pastille « + » ; un choix hors palette est un choix manuel comme
+// les autres (bgAuto ne l'écrase pas)
+const _bgPicker = document.createElement('input');
+_bgPicker.type = 'color';
+_bgPicker.style.cssText = 'position:absolute;width:0;height:0;' +
+  'opacity:0;pointer-events:none';
+_bgPicker.oninput = () => { todayBg = _bgPicker.value; bgAuto = false;
+  buildBgPalette(); liveTodayPreview(); };
+// hors de #t_bg : buildBgPalette vide le conteneur à chaque rebuild —
+// détacher l'input pendant que son colorpicker est ouvert le casse
+document.body.appendChild(_bgPicker);
 function buildBgPalette(){
   const box = document.getElementById('t_bg');
   box.innerHTML = '';
@@ -528,6 +540,22 @@ function buildBgPalette(){
       buildBgPalette(); liveTodayPreview(); };
     box.appendChild(b);
   });
+  // la pastille libre porte la couleur courante quand elle ne vient
+  // pas de la palette — sinon un « + » qui ouvre le colorpicker
+  const custom = !BG_CHOICES.some(([v]) => v === todayBg);
+  const b = document.createElement('button');
+  b.type = 'button'; b.title = 'Couleur libre…';
+  b.style.cssText = 'width:42px;height:42px;border-radius:50%;' +
+    'cursor:pointer;padding:0;color:#bfbbb8;font-size:22px;' +
+    'line-height:1;background:' +
+    (custom ? todayBg : 'rgba(239,234,230,.07)') +
+    ';border:3px solid ' +
+    (custom ? '#f6e3bb' : 'rgba(239,234,230,.15)') +
+    ';box-shadow:' + (custom ? '0 0 0 2px #f6e3bb' : 'none');
+  b.textContent = custom ? '' : '+';
+  b.onclick = () => _bgPicker.click();
+  box.appendChild(b);
+  _bgPicker.value = todayBg;
 }
 buildBgPalette();
 // série effective : celle de l'événement choisi, sinon la série choisie

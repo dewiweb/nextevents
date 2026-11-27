@@ -38,6 +38,41 @@ def _template_qr():
     return _TEMPLATE_QR
 
 
+# seuil de bascule clair→sombre : au-delà de cette luminance le texte
+# encre #141414 offre un meilleur contraste que le texte écru (point
+# d'équilibre calculé ≈ 0,18 — tous les fonds de la palette charte
+# restent en dessous, seul le colorpicker libre peut la dépasser)
+_LIGHT_BG_MIN = 0.18
+
+
+def _lum(bg):
+    """Luminance relative (WCAG) d'un hex #rrggbb : 0 = noir, 1 = blanc."""
+    r, g, b = (int(bg[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    lin = [(c / 12.92 if c <= 0.03928
+            else ((c + 0.055) / 1.055) ** 2.4) for c in (r, g, b)]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+# recouvrement pour fond clair (colorpicker libre) : les couleurs figées
+# en dur dans les templates (filigrane, filets, variantes série/QR)
+# restent calées « texte clair sur fond sombre » sans ces règles —
+# $light/$muted/$faint sont permutées à part dans today_html
+_LIGHT_CSS = (
+    ".watermark{color:rgba(20,20,20,.06)}"
+    ".mod{border-top-color:rgba(20,20,20,.15)}"
+    ".card.gt h1{color:#16203f}.card.gt .rule{background:#3357a3}"
+    ".card.gt .speaker .name{color:#3357a3}"
+    ".card.gt .spk-label,.card.gt .speaker .qual{color:#5a6f96}"
+    ".card.gt .subtitle,.card.gt .mod{color:#5a6f96}"
+    ".card.gt .mod{border-top-color:rgba(51,87,163,.3)}"
+    ".card.gt .mod-line b{color:#16203f}"
+)
+_LIGHT_CSS_QR = (
+    ".watermark{color:rgba(20,20,20,.06)}"
+    ".qr-text{color:#3357a3}.qr-text b{color:#16203f}"
+)
+
+
 def today_html(data, fonts):
     """data : {title, tag, color, bg, speakers[{name, quality}],
     moderator, series}. Renvoie le HTML autonome (fontes embarquées),
@@ -52,6 +87,8 @@ def today_html(data, fonts):
     bg = data.get("bg") or ("#16203f" if series else "#141414")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", bg):
         bg = "#16203f" if series else "#141414"
+    # fond clair choisi au colorpicker → jeu de texte sombre
+    dark_txt = _lum(bg) > _LIGHT_BG_MIN
     speakers_html = "".join(
         f'<div class="speaker"><span class="name">{html.escape(s["name"])}</span>'
         + (f'<span class="qual">{html.escape(s["quality"])}</span>'
@@ -135,9 +172,10 @@ def today_html(data, fonts):
         font_medium=fonts["medium"],
         accent=accent,
         bg=bg,
-        light="#efeae6",
-        muted="#8f8c8a",
-        faint="#bfbbb8",
+        light="#141414" if dark_txt else "#efeae6",
+        muted="#57534f" if dark_txt else "#8f8c8a",
+        faint="#7a7572" if dark_txt else "#bfbbb8",
+        theme_css=_LIGHT_CSS if dark_txt else "",
         variant=" gt" if series else "",
         badge_html=badge_html,
         h1_size=80 if n < 42 else 64 if n < 80 else 52,
@@ -247,6 +285,7 @@ def qr_html(series, bg, fonts, series_map=""):
         font_regular=fonts["regular"],
         font_medium=fonts["medium"],
         bg=bg,
+        theme_css=_LIGHT_CSS_QR if _lum(bg) > _LIGHT_BG_MIN else "",
         sentence=html.escape(
             f"Retrouvez {name} à venir "
             "et le Mag des Champs Libres en scannant le QR code"),
