@@ -32,19 +32,22 @@ from .layout import migrate_out
 migrate_out(resolve_out_dir())
 
 
+# max_age=0 : le navigateur revalide à chaque chargement (304 si
+# inchangé) — sans ça un asset périmé en cache après un déploiement
+# peut cohabiter avec sa version neuve (skew webui.html/webui.js)
 @app.get("/")
 def index():
-    return (ASSET_DIR / "webui.html").read_text(encoding="utf-8")
+    return send_from_directory(ASSET_DIR, "webui.html", max_age=0)
 
 
 @app.get("/webui.css")
 def webui_css():
-    return send_from_directory(ASSET_DIR, "webui.css")
+    return send_from_directory(ASSET_DIR, "webui.css", max_age=0)
 
 
 @app.get("/webui.js")
 def webui_js():
-    return send_from_directory(ASSET_DIR, "webui.js")
+    return send_from_directory(ASSET_DIR, "webui.js", max_age=0)
 
 
 @app.get("/api/status")

@@ -812,12 +812,16 @@ function liveTodayPreview(){
     }
     p.style.opacity = '0';      // fondu plutôt que flash noir au rechargement
     f.onload = () => {
-      armPreviewEdit();
-      p.style.opacity = '1';
+      p.style.opacity = '1';    // d'abord réafficher : une erreur dans
+      armPreviewEdit();         // armPreviewEdit ne laisse pas l'aperçu noir
     };
     editingFile = null;   // l'aperçu n'est plus le fichier disque
     f.removeAttribute('src');
     f.srcdoc = r.html;
+    // filet de sécurité : si l'événement load du srcdoc ne tire pas
+    // (navigation src→srcdoc dans certains navigateurs), l'aperçu ne
+    // reste pas figé à opacity:0 — il a son contenu, il doit se voir
+    setTimeout(() => { p.style.opacity = '1'; }, 1500);
     // la srcdoc affichée n'est pas le fichier poussé : le statut le dit
     document.getElementById('t_gen').textContent =
       'aperçu — non envoyée';
@@ -1072,8 +1076,11 @@ function fitTodayPreview(){
   p.style.overflow = fit ? 'hidden' : 'auto';
   p.style.height = fit ? '' : '420px';
 }
-document.getElementById('t_zoom')
-  .addEventListener('change', fitTodayPreview);
+// getElementById peut renvoyer null si le navigateur sert un
+// webui.html périmé depuis son cache — un TypeError ici arrêterait
+// toute la suite du script
+const _zoomSel = document.getElementById('t_zoom');
+if (_zoomSel) _zoomSel.addEventListener('change', fitTodayPreview);
 window.addEventListener('resize', fitTodayPreview);
 // quitter la page avec des retouches non enregistrées : le navigateur
 // demande confirmation plutôt que de les perdre silencieusement
@@ -1087,6 +1094,9 @@ function loadTodayPreview(){
   const f = t_frame();
   previewDirty = false;
   editingFile = todayFile;      // l'aperçu redevient le fichier disque
+  // un éventuel fondu srcdoc interrompu ne doit pas laisser le
+  // chargement fichier invisible
+  document.getElementById('t_prev').style.opacity = '1';
   delete f.dataset.lastHtml;    // la source redevient le fichier disque
   // cache-bust : index.html vient d'être réécrit
   f.onload = armPreviewEdit;
