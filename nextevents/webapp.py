@@ -25,6 +25,12 @@ app = Flask(__name__)
 app.register_blueprint(_today_bp)
 app.register_blueprint(_slides_bp)
 
+# dossier de sortie à l'ancienne topologie (PNG à la racine, HTML de
+# today/ à plat) → events/, today/html/ — avant de servir quoi que ce
+# soit, pour que les routes trouvent la structure cloisonnée
+from .layout import migrate_out
+migrate_out(resolve_out_dir())
+
 
 @app.get("/")
 def index():
@@ -252,7 +258,8 @@ def api_smb_test():
 
 @app.get("/api/download")
 def api_download():
-    """Zippe le dossier de sortie (PNG + html/ + manifeste) à la volée."""
+    """Zippe le dossier de sortie (events/, today/, portrait/ — PNG +
+    html/ + manifestes) à la volée."""
     import zipfile
 
     buf = io.BytesIO()

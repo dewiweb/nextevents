@@ -425,7 +425,7 @@ async function refresh(){
          <button data-del="${n}" title="Supprimer la diapo">✕</button>
        </div></div>`;
     document.getElementById('grid').innerHTML =
-      s.slides.map(n => cell(n, '')).join('') ||
+      s.slides.map(n => cell(n, 'events/')).join('') ||
       '<p class="empty">Aucune diapo — lancez ' +
       '« Générer maintenant » pour scraper le programme.</p>';
     document.getElementById('card_p').style.display =

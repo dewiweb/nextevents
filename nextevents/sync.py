@@ -7,8 +7,9 @@ fournit que ses primitives distantes (ls / put / delete / ensure) via
 une classe _*Remote.
 
 Chaque destination choisit ce qu'elle reçoit via ses réglages :
-`<proto>_send_landscape` (défaut oui — racine) et `<proto>_send_portrait`
-(défaut non — sous-dossier distant `portrait/`)."""
+`<proto>_send_landscape` (défaut oui — sous-dossier distant `events/`,
++ purge de la racine distante héritée de l'ancienne topologie) et
+`<proto>_send_portrait` (défaut non — sous-dossier `portrait/`)."""
 
 import shutil
 from pathlib import Path
@@ -16,42 +17,52 @@ from pathlib import Path
 
 def _dirs(out_dir, cfg, proto):
     """Dossiers locaux à pousser : (sous-chemin distant, chemin local).
-    today/ (diapo du jour) est toujours poussé quand il existe — les
-    réglages *_send_* ne concernent que le diaporama d'événements."""
+    today/ (diapos du jour) est toujours poussé quand il existe — les
+    réglages *_send_* ne concernent que le diaporama d'événements
+    (events/)."""
     out_dir = Path(out_dir)
     dirs = []
     if cfg.get(f"{proto}_send_landscape", 1):
-        dirs.append(("", out_dir))
+        if (out_dir / "events").is_dir():
+            dirs.append(("events", out_dir / "events"))
     if cfg.get(f"{proto}_send_portrait") and (out_dir / "portrait").exists():
         dirs.append(("portrait", out_dir / "portrait"))
     # today/ existe même vide après un retrait : le pousser vide est ce
-    # qui supprime la diapo du jour à distance
+    # qui supprime les diapos du jour à distance
     if (out_dir / "today").is_dir():
         dirs.append(("today", out_dir / "today"))
+    if cfg.get(f"{proto}_send_landscape", 1):
+        # la racine locale ne porte plus de jeu (migrée vers events/) :
+        # la pousser quand même purge la racine distante des PNG et du
+        # manifeste laissés par l'ancienne topologie
+        dirs.append(("", out_dir))
     return dirs
 
 
 def _push_dir(src, remote):
-    """Miroir d'un dossier généré vers `remote` : *.png + *.html à la
-    racine, html/*.html, puis manifest.txt en dernier — marqueur
-    d'intégrité poussé après le contenu. Les .html racine servent à
-    today/ (la racine du diaporama n'en a pas — glob vide, no-op).
+    """Miroir d'un dossier généré vers `remote` : *.png à la base,
+    html/*.html, puis manifest.txt en dernier — marqueur d'intégrité
+    poussé après le contenu. Les .html racine servent à la transition
+    (ancienne topologie à plat) — glob vide en temps normal, no-op.
 
     Règles partagées par les trois protocoles :
     - upload quand la taille distante diffère (taille inconnue → upload)
     - suppression distante des fichiers absents en local
-    - le sous-dossier html/ n'est visité que s'il contient des fichiers
-      locaux (ses orphelins distants ne sont alors purgés que là)
+    - le sous-dossier html/ n'est créé à distance que s'il a du contenu
+      des deux côtés ; ses orphelins distants sont purgés dès que le
+      html/ local est vide ou absent
+    - un manifeste local absent efface le manifeste distant (retrait
+      propagé, purge de l'ancienne racine après migration)
     - vérification finale : l'ensemble distant des .png == le jeu local
     """
     for pattern, hsub in (("*.png", ""), ("*.html", ""), ("*.html", "html")):
         sdir = src if not hsub else src / hsub
         local = {p.name: p for p in sdir.glob(pattern)}
-        if hsub and not local:
-            continue
-        if hsub:
-            remote.ensure(hsub)
         remote_files = remote.ls(hsub, pattern[1:])   # {nom: taille|None}
+        if hsub:
+            if not local and not remote_files:
+                continue  # pas de html/ des deux côtés — ne pas le créer
+            remote.ensure(hsub)
         for name, p in sorted(local.items()):
             if remote_files.get(name) == p.stat().st_size:
                 continue  # déjà à jour à distance
@@ -63,6 +74,8 @@ def _push_dir(src, remote):
     manifest = src / "manifest.txt"
     if manifest.exists():
         remote.put(manifest, "", "manifest.txt")
+    elif "manifest.txt" in remote.ls("", ".txt"):
+        remote.delete("", "manifest.txt")
     remote_pngs = set(remote.ls("", ".png"))
     expected = {p.name for p in src.glob("*.png")}
     if remote_pngs == expected:
@@ -261,11 +274,16 @@ def sync_local(out_dir, cfg):
     if not dest:
         return
     out_dir = Path(out_dir)
-    dirs = [("", out_dir)]
+    dirs = []
+    if (out_dir / "events").is_dir():
+        dirs.append(("events", out_dir / "events"))
     if (out_dir / "portrait").exists():
         dirs.append(("portrait", out_dir / "portrait"))
     if (out_dir / "today").is_dir():
         dirs.append(("today", out_dir / "today"))
+    # racine en dernier : sa purge efface les PNG/manifeste laissés à
+    # distance par l'ancienne topologie
+    dirs.append(("", out_dir))
     for sub, src in dirs:
         _push_dir(src, _LocalRemote(Path(dest), sub))
 

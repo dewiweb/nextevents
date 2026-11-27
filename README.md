@@ -65,15 +65,19 @@ autres usages de la com — pensée pour l'impression : HD → 1240×1754
 générés » coche **Paysage** et/ou **Portrait** ; en CLI, `--portrait`
 ajoute le format portrait au rendu paysage.
 
-Les PNG portrait sont écrits dans `<out>/portrait/` (avec leur propre
-`html/` et `manifest.txt`). **Chaque destination (FTP, SMB) choisit ce
-qu'elle reçoit** : cases « Envoie : Paysage / Portrait » dans la webui
-(`ftp_send_landscape`/`ftp_send_portrait`, idem `smb_*`). Par défaut
-seul le paysage part ; cocher « Portrait » pousse le jeu dans un
-sous-dossier `portrait/` distant. Sinon récupération via le .zip
-(`/api/download`, qui inclut `portrait/`), la galerie webui ou
-`/slides/portrait/<nom>`. Les deux jeux cohabitent : chacun a son
-dossier, son cache et son nettoyage.
+Le dossier de sortie cloisonne chaque jeu dans son sous-dossier, tous
+sur la même architecture (PNG à la base, `manifest.txt`, sources HTML
+autonomes dans `html/`) : **`<out>/events/`** pour le diaporama des
+événements, **`<out>/portrait/`** pour la variante A4,
+**`<out>/today/`** pour les diapos du jour. **Chaque destination (FTP,
+SMB) choisit ce qu'elle reçoit** : cases « Envoie : Paysage /
+Portrait » dans la webui (`ftp_send_landscape`/`ftp_send_portrait`,
+idem `smb_*`). Par défaut seul le paysage part (dans `events/`
+distant) ; cocher « Portrait » pousse le jeu dans un sous-dossier
+`portrait/` distant. Sinon récupération via le .zip (`/api/download`,
+qui inclut `portrait/` et `events/`), la galerie webui ou
+`/slides/events/<nom>` / `/slides/portrait/<nom>`. Les jeux
+cohabitent : chacun a son dossier, son cache et son nettoyage.
 
 ## Diapo du jour (auditorium)
 
@@ -86,18 +90,24 @@ depuis les mentions de la description détaillée, aucun espace occupé si
 vide) et un champ « accessibilité » optionnel (LSF, audiodescription… —
 prérempli depuis la description, indice « sur place » avec les handicaps
 pris en compte, aucun espace occupé si vide). Le fond se choisit dans
-la webui sur une palette de pastilles (7 variantes sombres : encre,
-anthracite, pastels assombris). La webui a une
+la webui sur une palette de pastilles (variantes sombres de la
+charte) ou au colorpicker « + » — sur fond clair, le jeu de texte
+bascule automatiquement en sombre. La webui a une
 section « Diapo du jour » : choix de l'événement → champs préremplis par
 le scraping (`<strong>` dans la description détaillée, « animé par »),
 **description complète affichée pour vérification**, champs éditables
 (extraction best-effort — les rédacteurs ont une certaine liberté),
-puis « Générer » écrit `today/index.html` **et `today/index.png`**
-(même réglage de résolution que les autres diapos — source Navigateur
-ou Image dans OBS) et les pousse vers le partage SMB/FTP dans le
-sous-dossier `today/`. Corriger et régénérer écrase les fichiers
-distants. Gabarit : **`assets/today_template.html`** (1920×1080,
-autonome).
+puis « Générer » écrit `today/html/<stem>.html` **et
+`today/<stem>.png`** (même réglage de résolution que les autres
+diapos) et les pousse vers le partage SMB/FTP dans le sous-dossier
+`today/`. `<stem>` = `slide-AAAA-MM-JJ-HHhMM-slug` (date/heure de
+l'événement, comme le diaporama) : **plusieurs diapos du jour
+coexistent** — préparées à l'avance ou plusieurs événements le même
+jour —, la galerie de la webui les liste (éditer, re-rendre,
+supprimer), l'ordre alphabétique suit la chronologie. Côté OBS :
+source « dossier d'images » sur `today/`, lecture pilotable via
+Bitfocus Companion (module obs-websocket). Gabarit :
+**`assets/today_template.html`** (1920×1080, autonome).
 
 **Séries** (ex. *Les grands témoins*) : `scrape.py` marque les
 événements appartenant à une série éditoriale du site (page
@@ -105,9 +115,10 @@ autonome).
 La diapo du jour bascule alors sur le **modèle com transposé en
 sombre** : rond marine à gauche (nom de la série + logo), fond bleu
 nuit, titre majuscule — composition centrée conservée. Une seconde
-slide **`today/qr.html` / `qr.png`** est générée en plus : QR code vers
-la page de la série (gabarit `assets/today_qr_template.html`). Ajouter
-une série = une ligne dans `SERIES` (`nextevents/scrape.py`).
+slide **`today/html/<stem>-qr.html` / `<stem>-qr.png`** est générée en
+plus : QR code vers la page de la série (gabarit
+`assets/today_qr_template.html`). Ajouter une série = une ligne dans
+`SERIES` (`nextevents/scrape.py`).
 
 ## Déploiement Docker
 
@@ -145,11 +156,14 @@ recharge automatiquement le dossier.
 | `POST /api/settings` | enregistre les réglages (JSON) |
 | `POST /api/ftp/test` · `POST /api/smb/test` | teste la destination |
 | `GET /api/download` | archive .zip du dossier de diapos |
-| `GET /slides/<nom>` | sert un PNG |
+| `GET /slides/<chemin>` | sert un artefact (`events/x.png`, `today/x.png`…) |
 | `GET /api/today/events` | événements connus (depuis `events.json`) |
 | `GET /api/today/event/<i>` | champs préremplis d'un événement |
-| `POST /api/today` | génère `today/index.html` + envoi SMB/FTP |
-| `GET /today/index.html` | aperçu de la diapo du jour |
+| `POST /api/today` | génère `today/html/<stem>.html` + `today/<stem>.png` + envoi |
+| `GET /api/today/files` | diapos du jour présentes (galerie) |
+| `DELETE /api/today/<stem>` | supprime une diapo du jour (+ son `-qr`) |
+| `POST /api/today/<stem>/regen` | re-rend son PNG depuis le HTML |
+| `GET /today/<stem>.html` | aperçu d'une diapo du jour |
 
 ### Payloads (pour Bitfocus Companion « generic-http » et similaires)
 
@@ -192,8 +206,9 @@ inchangées, `ftp_pass`/`smb_pass` vides = inchangés :
  "smb_user": "", "smb_pass": ""}
 ```
 
-**`POST /api/today`** — génère la diapo du jour (+ `qr.png` si
-`series` non vide) et pousse vers SMB/FTP :
+**`POST /api/today`** — génère la diapo du jour nommée
+`slide-…-<slug>` (+ `<stem>-qr.png` si `series` non vide) et pousse
+vers SMB/FTP :
 
 ```json
 {"title": "Titre de la rencontre", "tag": "Rencontre",

@@ -125,7 +125,11 @@ def scheduler():
 
 
 def slides():
+    """Diapos paysage du diaporama d'événements (events/ à la base du
+    dossier de sortie — repli racine pour un dossier pas encore migré)."""
     d = resolve_out_dir()
+    ev = d / "events"
+    d = ev if ev.is_dir() else d
     if not d.exists():
         return []
     return sorted(p.name for p in d.glob("*.png"))

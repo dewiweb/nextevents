@@ -11,10 +11,13 @@ CLI minimal — la logique vit dans le package `nextevents/` :
   scrape (site), media (images/fontes), slide (rendu), sync (FTP/SMB),
   generate (orchestration). Layout des diapos : assets/slide_template.html.
 
-Sortie : dossier `diaporama/` dont les PNG et HTML sont remplacés
-à chaque exécution, contenant
-  - slide-*.png   images 16:9 (source "Diaporama" d'OBS)
-  - html/slide-*.html  sources HTML autonomes (utilisables via source "Navigateur")
+Sortie : dossier `diaporama/` dont les jeux sont remplacés à chaque
+exécution — chacun avec la même architecture (PNG à la base,
+manifest.txt, sources HTML autonomes dans html/) :
+  - events/    diaporama des événements (source « dossier d'images » /
+               « Navigateur » d'OBS)
+  - today/     diapos du jour nommées par événement
+  - portrait/  variante A4 si --portrait
 
 Dépendances : requests, beautifulsoup4, pillow, playwright (ou firefox).
 """

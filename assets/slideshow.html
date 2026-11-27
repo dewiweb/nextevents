@@ -50,7 +50,8 @@ function show(name) {
   const wrap = document.createElement('div');
   wrap.className = 'slide';
   const f = document.createElement('iframe');
-  f.src = '/slides/' + (layout ? layout + '/' : '') + 'html/' + name;
+  f.src = '/slides/' + (layout ? layout + '/' : 'events/') +
+    'html/' + name;
   f.onload = () => {
     fit(f);
     // les clics/frappes dans l'iframe ne remontent pas au parent :

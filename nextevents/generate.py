@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from .layout import render_sets, write_manifest
+from .layout import migrate_out, render_sets, write_manifest
 from .media import download_image, ensure_fonts
 from .paths import OUT_DIR
 from .scrape import (
@@ -125,6 +125,8 @@ def generate(out_dir=None, max_events=0, pages=99, cfg=None, size=DEFAULT_SIZE):
     cfg peut contenir les réglages ftp_* et smb_* pour pousser le
     dossier vers un FTP et/ou un partage SMB après génération."""
     out = Path(out_dir) if out_dir else OUT_DIR
+    # ancienne topologie éventuelle (PNG à la racine) → events/, today/html/
+    migrate_out(out)
 
     print("1/5 Récupération des événements…")
     cats = DEFAULT_CATEGORIES

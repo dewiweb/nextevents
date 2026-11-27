@@ -27,7 +27,7 @@ def _slide_files(name):
     """Tous les fichiers d'une diapo (PNG + HTML, paysage + portrait)."""
     stem = Path(name).stem
     out = resolve_out_dir()
-    return [out / name, out / "html" / f"{stem}.html",
+    return [out / "events" / name, out / "events" / "html" / f"{stem}.html",
             out / "portrait" / name,
             out / "portrait" / "html" / f"{stem}.html"]
 
@@ -36,7 +36,7 @@ def _rewrite_manifests():
     """Réécrit manifest.txt (paysage + portrait) après une retouche —
     les synchros le poussent en dernier comme marqueur d'intégrité."""
     out = resolve_out_dir()
-    for d in (out, out / "portrait"):
+    for d in (out / "events", out / "portrait"):
         if d.exists():
             write_manifest(d)
 
@@ -103,9 +103,9 @@ def api_slide_regen(name):
     size = _slide.SIZES.get(s["resolution"], _slide.DEFAULT_SIZE)
     rendered = []
     try:
-        hp = out / "html" / f"{stem}.html"
+        hp = out / "events" / "html" / f"{stem}.html"
         if hp.exists():
-            list(_slide.render_all([(hp, out / name)], size))
+            list(_slide.render_all([(hp, out / "events" / name)], size))
             rendered.append(name)
         hpp = out / "portrait" / "html" / f"{stem}.html"
         if hpp.exists():
@@ -131,7 +131,7 @@ def api_slide_list():
     layout = request.args.get("layout")
     sfx = "_p" if layout == "portrait" else ""
     d = resolve_out_dir()
-    d = (d / "portrait" if layout == "portrait" else d) / "html"
+    d = (d / "portrait" if layout == "portrait" else d / "events") / "html"
     names = sorted(p.name for p in d.glob("*.html")) if d.exists() else []
     s = load_settings()
     return jsonify(

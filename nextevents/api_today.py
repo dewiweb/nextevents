@@ -135,7 +135,7 @@ def api_today():
         errors.append(f"PNG : {e}")
     errors += push_all(out, cfg)
     return jsonify(ok=not errors, errors=errors, stem=stem,
-                   file=f"today/{stem}.html")
+                   file=f"today/html/{stem}.html")
 
 
 @bp.post("/api/today/preview")
@@ -187,7 +187,7 @@ def api_today_regen(stem):
     if not _stem_ok(stem):
         return jsonify(ok=False, error="nom invalide"), 400
     out = resolve_out_dir()
-    if not (out / "today" / f"{stem}.html").exists():
+    if not (out / "today" / "html" / f"{stem}.html").exists():
         return jsonify(ok=False, error="html introuvable"), 404
     s = load_settings()
     try:
@@ -209,7 +209,7 @@ def api_today_delete():
     d = out / "today"
     if not d.is_dir():
         return jsonify(ok=False, error="rien à retirer"), 404
-    for p in d.iterdir():
+    for p in d.rglob("*"):
         if p.is_file():
             p.unlink()
     write_manifest(d)   # manifeste vide : le retrait se propage
@@ -224,7 +224,7 @@ def api_today_html():
     fname = _today_file()
     if fname is None:
         return jsonify(ok=False, error="fichier invalide"), 400
-    p = resolve_out_dir() / "today" / fname
+    p = resolve_out_dir() / "today" / "html" / fname
     if not p.exists():
         return jsonify(ok=False, error="diapo pas encore générée"), 404
     return jsonify(ok=True, html=p.read_text("utf-8"))
@@ -247,7 +247,7 @@ def api_today_html_save():
         return jsonify(ok=False, errors=["HTML trop volumineux"]), 413
     cfg = load_settings()
     out = resolve_out_dir(cfg)
-    d = out / "today"
+    d = out / "today" / "html"
     fname = _today_file()
     if fname is None:
         return jsonify(ok=False, errors=["fichier invalide"]), 400
@@ -271,13 +271,14 @@ def api_today_html_save():
 @bp.get("/today/")
 @bp.get("/today/index.html")
 def today_page():
-    return send_from_directory(resolve_out_dir() / "today", "index.html")
+    return send_from_directory(
+        resolve_out_dir() / "today" / "html", "index.html")
 
 
 @bp.get("/today/<path:f>")
 def today_file(f):
-    """Diapos du jour nommées (slide-*.html, compagnons -qr) — les
-    aperçus de l'éditeur et de la galerie y accèdent."""
+    """Diapos du jour nommées (today/html/slide-*.html, compagnons
+    -qr) — les aperçus de l'éditeur et de la galerie y accèdent."""
     if Path(f).name != f or not f.endswith(".html"):
         return "introuvable", 404
-    return send_from_directory(resolve_out_dir() / "today", f)
+    return send_from_directory(resolve_out_dir() / "today" / "html", f)
